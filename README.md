@@ -1,0 +1,49 @@
+# Taskly
+
+Taskly is a project board for personal and team workspaces. The first slice uses a Next.js client, an Express API, and PostgreSQL in a pnpm workspace.
+
+## Run locally
+
+Use Node.js 24, pnpm 10, and Docker with Compose. Copy `.env.example` to `.env`, then run:
+
+```sh
+pnpm install
+docker compose up -d --wait postgres
+pnpm db:migrate
+pnpm dev
+```
+
+Open [Taskly](http://localhost:3000). Register, create a project in your personal workspace, and add a task. To collaborate, create a team workspace and share an invite link privately with the person you invited. They can open it in a separate browser profile and sign in using the invited email address. Invite links are single-use and expire in 72 hours.
+
+The browser accesses the API through the Next.js `/api/v1` rewrite. The local defaults are `http://localhost:3000` for Next.js and `http://127.0.0.1:4000` for Express. If you change the API address, set `TASKLY_API_URL` for the Next.js process. `APP_ORIGIN` must match the browser origin.
+
+## Verify
+
+```sh
+pnpm typecheck
+pnpm test
+pnpm build
+```
+
+The API integration test uses an isolated in-memory PostgreSQL engine over TCP. It exercises the migration, registration, invitations, workspace isolation, viewer permissions, and stale task moves. Run the application against the Compose database for local development.
+
+For an existing checkout, run `pnpm db:migrate` before starting the updated app. In an empty workspace, use **Add sample project** to create three tasks you can move, filter, and inspect on the calendar.
+
+## Current features
+
+- Team owners create projects and issue invites. Members can create and move tasks. Viewers can read the board. Personal workspaces are created atomically with registration.
+- The board has three fixed statuses. Drag a card with its grip to reorder it or move it to another column. For keyboard reordering, focus the grip, pick up the card with Space, move it with the arrow keys, and press Space to drop. The status dropdown appends a card to the destination. A stale card or destination receives `409` and the client fetches the latest order.
+- Open a task by selecting its title on the board or list. Owners and members can edit its title and description and post comments. Viewers can follow the discussion. Editing checks the same task version as moving a card, so a stale form cannot overwrite a teammate’s changes.
+- Live updates use Socket.IO over same-origin HTTP long-polling through the Next.js rewrite. The API sends a project invalidation after a committed change. The browser refreshes the board and open discussion on receipt and after reconnect. Use a single API instance for this milestone.
+- Use **Edit planning** in task details to assign workspace members and set priority, labels, and dates. **My Tasks** shows assigned work across projects in the selected workspace. The calendar uses due dates, or start dates for tasks without a deadline. The timeline shows start-to-due spans. Clear board filters before dragging so drops use the full column order.
+- Workspace search matches task IDs, titles, descriptions, project names, and labels. Activity records task mutations. Inbox shows new assignments and completion notifications. Project owners can enable the completion rule from **Analytics**. It sends a notification to each assignee when a task enters Done.
+- Local attachments support PDF, PNG, and JPEG up to 5 MB per file and 10 per task. PostgreSQL stores the files and the API authorizes downloads by workspace. Production disables uploads and downloads pending private object storage and scanning.
+
+## Prepare a public demo
+
+1. Set `NODE_ENV=production` on the API and configure `DATABASE_URL`, HTTPS `APP_ORIGIN`, `RESEND_API_KEY`, and `MAIL_FROM`. Use a verified sending domain. Production requires account email settings and gates workspace access on verification. The verification link must be opened while signed in to the matching account. Reset links expire after 30 minutes and revoke existing sessions when used. [Resend email API](https://resend.com/docs/api-reference/emails/send-email)
+2. Install from the workspace root with `pnpm install --frozen-lockfile`. Run `pnpm db:migrate` against the target database, then start the Express service with `pnpm --filter @taskly/api start`. When Next.js and Express run on separate hosts, set `HOST` for Express and configure `TRUST_PROXY` with the trusted proxy's address or CIDR. Keep the API on a private network.
+3. Set `TASKLY_API_URL` to the private API origin before running `pnpm --filter @taskly/web build`. If an HTTPS proxy runs on the same host, start the web service with `pnpm --filter @taskly/web start`. If the hosting platform needs a network listener, use `pnpm --filter @taskly/web exec next start --hostname 0.0.0.0`. Route browser requests through Next.js so sessions and live updates share the frontend origin.
+4. Confirm the API returns HTTP `204` from `/health/ready`. Open the hosted app in two browser profiles and confirm registration email delivery, password recovery, invitation acceptance, task changes, and live reconnect. In a verified demo account, use **Add sample project** in an empty workspace to check that visitors can create sample data and explore the board and calendar.
+
+The current demo setup targets a single API instance. A general automation builder, cloud attachments, and a public deployment are separate follow-up work.
