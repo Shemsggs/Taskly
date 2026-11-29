@@ -2,12 +2,59 @@
 
 Taskly is a project board for personal and team workspaces. It uses a Next.js client, an Express API, and PostgreSQL in a pnpm workspace.
 
-![Taskly project board on desktop](docs/screenshots/taskly-board.png)
+![Taskly login page on desktop](docs/screenshots/taskly-login.png)
 
 <details>
-<summary>Mobile task details</summary>
+<summary>Project views</summary>
+
+![Taskly board with task cards, filters, and progress totals](docs/screenshots/taskly-board.png)
+
+![Taskly project list](docs/screenshots/taskly-list.png)
+
+![Taskly project calendar](docs/screenshots/taskly-calendar.png)
+
+![Taskly project timeline](docs/screenshots/taskly-timeline.png)
+
+![Taskly project analytics](docs/screenshots/taskly-analytics.png)
+
+![Taskly project automation rules](docs/screenshots/taskly-automations.png)
+
+</details>
+
+<details>
+<summary>Task details on desktop and mobile</summary>
+
+![Taskly task details on desktop](docs/screenshots/taskly-task-details.png)
 
 ![Taskly task details on mobile](docs/screenshots/taskly-mobile.png)
+
+</details>
+
+<details>
+<summary>Workspace views</summary>
+
+![Taskly My Tasks view](docs/screenshots/taskly-my-tasks.png)
+
+![Taskly workspace search results](docs/screenshots/taskly-search.png)
+
+![Taskly workspace activity](docs/screenshots/taskly-activity.png)
+
+![Taskly workspace inbox](docs/screenshots/taskly-inbox.png)
+
+</details>
+
+<details>
+<summary>Account, profile, and settings</summary>
+
+![Taskly create account page](docs/screenshots/taskly-signup.png)
+
+![Taskly profile with assigned tasks](docs/screenshots/taskly-profile.png)
+
+![Taskly appearance settings](docs/screenshots/taskly-settings.png)
+
+![Taskly notification settings](docs/screenshots/taskly-settings-notifications.png)
+
+![Taskly account settings](docs/screenshots/taskly-settings-account.png)
 
 </details>
 
@@ -50,11 +97,12 @@ For an existing checkout, run `pnpm db:migrate` before starting the updated app.
 ## Current features
 
 - Team owners create projects and issue invites. Members can create and move tasks. Viewers can read the board. Personal workspaces are created atomically with registration.
-- The board has three fixed statuses. Drag a card with its grip to reorder it or move it to another column. For keyboard reordering, focus the grip, pick up the card with Space, move it with the arrow keys, and press Space to drop. The status dropdown appends a card to the destination. A stale card or destination receives `409` and the client fetches the latest order.
+- The board has three fixed statuses. Drag a card with its grip to reorder it or move it to another column. For keyboard reordering, focus the grip, pick up the card with Space, move it with the arrow keys, and press Space to drop. The status dropdown appends a card to the destination. If the board changed before your move saved, Taskly restores the card and fetches the latest order.
+- Add a task directly to a column with **+ Add task**. Use the card’s actions menu to archive it. The confirmation toast lets you undo a move or archive.
 - Open a task by selecting its title on the board or list. Owners and members can edit its title and description and post comments. Viewers can follow the discussion. Editing checks the same task version as moving a card, so a stale form cannot overwrite a teammate’s changes.
 - Live updates use Socket.IO over same-origin HTTP long-polling through the Next.js rewrite. The API sends a project invalidation after a committed change. The browser refreshes the board and open discussion on receipt and after reconnect. Use a single API instance for this milestone.
 - Use **Edit planning** in task details to assign workspace members and set priority, labels, and dates. **My Tasks** shows assigned work across projects in the selected workspace. The calendar uses due dates, or start dates for tasks without a deadline. The timeline shows start-to-due spans. Clear board filters before dragging so drops use the full column order.
-- Workspace search matches task IDs, titles, descriptions, project names, and labels. Activity records task mutations. In **Automations**, workspace owners can notify task assignees or workspace owners in the Inbox when a task enters a board status. Existing completion rules appear as Done rules for assignees.
+- Workspace search matches task IDs, titles, descriptions, project names, and labels. **Activity** shows recent changes such as task edits, moves, and comments. In **Automations**, workspace owners can notify task assignees or workspace owners in the Inbox when a task enters a board status. Existing completion rules appear as Done rules for assignees.
 - Attachments support PDF, PNG, and JPEG up to 5 MB per file and 10 per task. The API authorizes downloads by workspace. Local development stores files in PostgreSQL by default.
 
 ## Production setup
