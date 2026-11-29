@@ -18,9 +18,15 @@ export const displayDate = (value: string) => dateLabel.format(new Date(`${value
 
 export function TaskMetadata({ task }: { task: Task }) {
   if (task.priority === 'none' && !task.due_on && !task.assignees.length && !task.labels.length) return null;
+  const today = new Date();
+  const days = task.due_on ? (Date.parse(`${task.due_on}T00:00:00Z`) -
+    Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())) / 86_400_000 : 0;
+  const overdue = task.status !== 'done' && days < 0;
+  const due = overdue ? 'Overdue' : days === 0 ? 'Due today' : days === 1 ? 'Due tomorrow' : `Due in ${days} days`;
   return <div className="task-metadata">
     {task.priority !== 'none' && <span className="metadata-pill" data-priority={task.priority}>{capitalize(task.priority)}</span>}
-    {task.due_on && <span><CalendarDays size={14} aria-hidden /><time dateTime={task.due_on}>{displayDate(task.due_on)}</time></span>}
+    {task.due_on && <span className="metadata-pill" data-overdue={overdue || undefined}><CalendarDays size={14} aria-hidden />
+      <time dateTime={task.due_on} title={displayDate(task.due_on)}>{task.status === 'done' ? displayDate(task.due_on) : due}</time></span>}
     {task.assignees.length > 0 && <span><UserRound size={14} aria-hidden />{task.assignees.map(({ name }) => name).join(', ')}</span>}
     {task.labels.map((label) => <span className="metadata-pill" key={label}>{label}</span>)}
   </div>;

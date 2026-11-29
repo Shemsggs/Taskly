@@ -391,6 +391,26 @@ test('workspace permissions and live task collaboration', { timeout: 30_000 }, a
   assert.equal((await repeated.json()).data.id, sample.id);
   assert.equal((await (await request(`${scope}/projects/${sample.id}/tasks`, member)).json()).data.length, 3);
 
+  const archiveFixture = await request(tasks, { ...owner, method: 'POST', body: { title: 'Archive and restore', status: 'done' } });
+  assert.equal(archiveFixture.status, 201);
+  const { data: archivedTask } = await archiveFixture.json();
+  assert.equal(archivedTask.status, 'done');
+  const archivedPath = `${scope}/tasks/${archivedTask.id}`;
+  const archive = (version: number, archived: boolean) =>
+    request(`${archivedPath}/archive`, { ...owner, method: 'PATCH', body: { version, archived } });
+  assert.equal((await request(`${archivedPath}/archive`, { ...outsider, method: 'PATCH',
+    body: { version: archivedTask.version, archived: true } })).status, 404);
+  const archived = await archive(archivedTask.version, true);
+  assert.equal(archived.status, 200);
+  const { data: archivedVersion } = await archived.json();
+  assert.equal((await request(archivedPath, owner)).status, 404);
+  assert.equal((await (await request(tasks, owner)).json()).data.some((item: { id: string }) => item.id === archivedTask.id), false);
+  assert.equal((await archive(archivedTask.version, false)).status, 409);
+  assert.equal((await archive(archivedVersion.version, false)).status, 200);
+  const restored = await request(archivedPath, owner);
+  assert.equal(restored.status, 200);
+  assert.equal((await restored.json()).data.status, 'done');
+
   assert.equal((await request('/auth/logout', { ...owner, method: 'POST' })).status, 204);
   assert.equal((await request('/auth/me', owner)).status, 401);
   const login = await request('/auth/login', { method: 'POST', body: { email: owner.email, password } });

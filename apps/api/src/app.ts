@@ -26,6 +26,8 @@ const taskInput = z.object({ title: z.string().trim().min(1).max(200), descripti
 const version = z.number().int().positive().max(2_147_483_646);
 const taskEdit = taskInput.required().extend({ version });
 const taskStatus = z.enum(['todo', 'in_progress', 'done']);
+const taskCreate = taskInput.extend({ status: taskStatus.default('todo') });
+const taskArchive = z.object({ archived: z.boolean(), version });
 const taskMove = z.object({
   status: taskStatus,
   version,
@@ -362,7 +364,7 @@ export function createApp(db: Pool, origin: string, trustProxy: string | boolean
       `SELECT ${plannedTaskFields}, p.id AS project_id, p.name AS project_name, p.key AS project_key
        FROM task_assignees mine JOIN tasks t ON t.id = mine.task_id
        JOIN projects p ON p.id = t.project_id
-       WHERE mine.workspace_id = $1 AND mine.user_id = $2
+       WHERE mine.workspace_id = $1 AND mine.user_id = $2 AND NOT t.archived
        ORDER BY (t.status = 'done'), t.due_on NULLS LAST, t.position`, [workspaceId, user.id],
     );
     res.json({ data: rows });
@@ -373,7 +375,7 @@ export function createApp(db: Pool, origin: string, trustProxy: string | boolean
     const { rows } = await db.query(
       `SELECT ${plannedTaskFields}, p.id AS project_id, p.name AS project_name, p.key AS project_key
        FROM tasks t JOIN projects p ON p.id = t.project_id
-       WHERE t.workspace_id = $1 AND strpos(lower(concat_ws(' ', p.name, p.key || '-' || t.number,
+       WHERE t.workspace_id = $1 AND NOT t.archived AND strpos(lower(concat_ws(' ', p.name, p.key || '-' || t.number,
          t.title, t.description, array_to_string(t.labels, ' '))), lower($2)) > 0
        ORDER BY (lower(t.title) = lower($2)) DESC, t.position LIMIT 50`, [res.locals.workspaceId, query],
     );
@@ -384,7 +386,7 @@ export function createApp(db: Pool, origin: string, trustProxy: string | boolean
     const { rows } = await db.query(
       `SELECT a.id, a.task_id, a.action, a.created_at, u.name AS actor, t.title
        FROM task_activity a JOIN tasks t ON t.id = a.task_id JOIN users u ON u.id = a.actor_id
-       WHERE a.workspace_id = $1 ORDER BY a.created_at DESC, a.id DESC LIMIT 100`, [res.locals.workspaceId],
+       WHERE a.workspace_id = $1 AND NOT t.archived ORDER BY a.created_at DESC, a.id DESC LIMIT 100`, [res.locals.workspaceId],
     );
     res.json({ data: rows });
   });
@@ -393,7 +395,7 @@ export function createApp(db: Pool, origin: string, trustProxy: string | boolean
     const { rows } = await db.query(
       `SELECT n.id, n.task_id, n.kind, n.read_at, n.created_at, t.title
        FROM notifications n JOIN tasks t ON t.id = n.task_id
-       WHERE n.workspace_id = $1 AND n.user_id = $2 ORDER BY n.created_at DESC, n.id DESC LIMIT 100`,
+       WHERE n.workspace_id = $1 AND n.user_id = $2 AND NOT t.archived ORDER BY n.created_at DESC, n.id DESC LIMIT 100`,
       [res.locals.workspaceId, res.locals.user.id],
     );
     res.json({ data: rows });
@@ -457,7 +459,7 @@ export function createApp(db: Pool, origin: string, trustProxy: string | boolean
     const { workspaceId } = res.locals;
     const { rowCount } = await db.query('SELECT 1 FROM projects WHERE workspace_id = $1 AND id = $2', [workspaceId, projectId]);
     if (!rowCount) throw new HttpError(404, 'Project unavailable.');
-    const { rows } = await db.query(`SELECT ${plannedTaskFields} FROM tasks t WHERE t.workspace_id = $1 AND t.project_id = $2 ORDER BY t.position`, [workspaceId, projectId]);
+    const { rows } = await db.query(`SELECT ${plannedTaskFields} FROM tasks t WHERE t.workspace_id = $1 AND t.project_id = $2 AND NOT t.archived ORDER BY t.position`, [workspaceId, projectId]);
     res.json({ data: rows });
   });
 
@@ -465,15 +467,15 @@ export function createApp(db: Pool, origin: string, trustProxy: string | boolean
     const { membership, workspaceId } = res.locals;
     if (membership.role === 'viewer') throw new HttpError(403, 'Viewers cannot create tasks.');
     const projectId = id(req.params.projectId);
-    const input = taskInput.parse(req.body);
+    const input = taskCreate.parse(req.body);
     const task = await transaction(db, async (client) => {
       const { rows: [created] } = await client.query(
       `WITH allocated AS (
         UPDATE projects SET next_task_number = next_task_number + 1 WHERE workspace_id = $1 AND id = $2
         RETURNING next_task_number - 1 AS number
-       ) INSERT INTO tasks (workspace_id, project_id, number, title, description)
-       SELECT $1, $2, number, $3, $4 FROM allocated RETURNING ${taskFields}`,
-        [workspaceId, projectId, input.title, input.description],
+       ) INSERT INTO tasks (workspace_id, project_id, number, title, description, status)
+       SELECT $1, $2, number, $3, $4, $5 FROM allocated RETURNING ${taskFields}`,
+        [workspaceId, projectId, input.title, input.description, input.status],
       );
       if (!created) throw new HttpError(404, 'Project unavailable.');
       await recordActivity(client, workspaceId, created.id, res.locals.user.id, 'created');
@@ -485,7 +487,7 @@ export function createApp(db: Pool, origin: string, trustProxy: string | boolean
 
   async function scopedTask(workspaceId: string, taskId: string) {
     const { rows: [task] } = await db.query<{ project_id: string }>(
-      'SELECT project_id FROM tasks WHERE workspace_id = $1 AND id = $2', [workspaceId, taskId],
+      'SELECT project_id FROM tasks WHERE workspace_id = $1 AND id = $2 AND NOT archived', [workspaceId, taskId],
     );
     if (!task) throw new HttpError(404, 'Task unavailable.');
     return task;
@@ -494,7 +496,7 @@ export function createApp(db: Pool, origin: string, trustProxy: string | boolean
   workspace.get('/tasks/:taskId', async (req, res) => {
     const { rows: [task] } = await db.query(
       `SELECT ${plannedTaskFields}, p.id AS project_id, p.name AS project_name, p.key AS project_key
-       FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.workspace_id = $1 AND t.id = $2`,
+       FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.workspace_id = $1 AND t.id = $2 AND NOT t.archived`,
       [res.locals.workspaceId, id(req.params.taskId)],
     );
     if (!task) throw new HttpError(404, 'Task unavailable.');
@@ -510,7 +512,7 @@ export function createApp(db: Pool, origin: string, trustProxy: string | boolean
     const assignees = [...new Set(input.assignee_ids.map((userId) => userId.toLowerCase()))];
     const projectId = await transaction(db, async (client) => {
       const { rows: [current] } = await client.query<{ project_id: string; version: number }>(
-        'SELECT project_id, version FROM tasks WHERE workspace_id = $1 AND id = $2 FOR UPDATE', [workspaceId, taskId],
+        'SELECT project_id, version FROM tasks WHERE workspace_id = $1 AND id = $2 AND NOT archived FOR UPDATE', [workspaceId, taskId],
       );
       if (!current) throw new HttpError(404, 'Task unavailable.');
       if (current.version !== input.version) throw new HttpError(409, 'The task changed. Reopen planning to use the latest version.');
@@ -547,7 +549,7 @@ export function createApp(db: Pool, origin: string, trustProxy: string | boolean
     const task = await transaction(db, async (client) => {
       const { rows: [updated] } = await client.query(
         `UPDATE tasks SET title = $3, description = $4, version = version + 1
-         WHERE workspace_id = $1 AND id = $2 AND version = $5 RETURNING ${taskFields}, project_id`,
+         WHERE workspace_id = $1 AND id = $2 AND version = $5 AND NOT archived RETURNING ${taskFields}, project_id`,
         [workspaceId, taskId, input.title, input.description, input.version],
       );
       if (updated) await recordActivity(client, workspaceId, taskId, res.locals.user.id, 'edited');
@@ -560,6 +562,25 @@ export function createApp(db: Pool, origin: string, trustProxy: string | boolean
     const { project_id, ...data } = task;
     res.json({ data });
     publish?.(workspaceId, project_id);
+  });
+
+  workspace.patch('/tasks/:taskId/archive', async (req, res) => {
+    const { workspaceId, membership } = res.locals;
+    if (membership.role === 'viewer') throw new HttpError(403, 'Viewers cannot archive tasks.');
+    const input = taskArchive.parse(req.body);
+    const taskId = id(req.params.taskId);
+    const { rows: [task] } = await db.query<{ project_id: string; version: number }>(
+      `WITH scope AS (
+         SELECT p.id FROM projects p JOIN tasks t ON t.project_id = p.id
+         WHERE p.workspace_id = $1 AND t.id = $2 FOR UPDATE OF p
+       )
+       UPDATE tasks t SET archived = $3, version = t.version + 1 FROM scope
+       WHERE t.workspace_id = $1 AND t.id = $2 AND t.project_id = scope.id AND t.version = $4
+       RETURNING t.project_id, t.version`, [workspaceId, taskId, input.archived, input.version],
+    );
+    if (!task) throw new HttpError(409, 'The task changed or is no longer available.');
+    res.json({ data: { version: task.version } });
+    publish?.(workspaceId, task.project_id);
   });
 
   workspace.patch('/tasks/:taskId/move', async (req, res) => {
@@ -575,7 +596,7 @@ export function createApp(db: Pool, origin: string, trustProxy: string | boolean
       );
       if (!project) throw new HttpError(404, 'Task unavailable.');
       const { rows: [current] } = await client.query<{ version: number; status: string }>(
-        'SELECT version, status FROM tasks WHERE workspace_id = $1 AND id = $2 FOR UPDATE', [workspaceId, taskId],
+        'SELECT version, status FROM tasks WHERE workspace_id = $1 AND id = $2 AND NOT archived FOR UPDATE', [workspaceId, taskId],
       );
       if (!current) throw new HttpError(404, 'Task unavailable.');
       if (current.version !== input.version) throw new HttpError(409, 'The task has changed. Refresh it and try again.');
@@ -584,7 +605,7 @@ export function createApp(db: Pool, origin: string, trustProxy: string | boolean
       if (input.placement) {
         const { previousId, nextId } = input.placement;
         const { rows: destination } = await client.query<{ id: string; position: string }>(
-          `SELECT id, position FROM tasks WHERE workspace_id = $1 AND project_id = $2 AND status = $3 AND id <> $4
+          `SELECT id, position FROM tasks WHERE workspace_id = $1 AND project_id = $2 AND status = $3 AND id <> $4 AND NOT archived
            ORDER BY position`, [workspaceId, project.id, input.status, taskId],
         );
         const index = nextId === null ? destination.length : destination.findIndex((item) => item.id === nextId);
@@ -598,7 +619,7 @@ export function createApp(db: Pool, origin: string, trustProxy: string | boolean
         await client.query(
           `WITH suffix AS (
              SELECT id, lead(position) OVER (ORDER BY position) AS next_position FROM tasks
-             WHERE workspace_id = $1 AND project_id = $2 AND status = $3 AND id <> $4 AND position >= $5
+             WHERE workspace_id = $1 AND project_id = $2 AND status = $3 AND id <> $4 AND position >= $5 AND NOT archived
            ) UPDATE tasks t SET position = COALESCE(suffix.next_position, nextval('task_position'))
            FROM suffix WHERE t.id = suffix.id`, [workspaceId, project.id, input.status, taskId, position],
         );
@@ -652,7 +673,7 @@ export function createApp(db: Pool, origin: string, trustProxy: string | boolean
       const { rows: [created] } = await client.query(
       `WITH added AS (
         INSERT INTO task_comments (task_id, author_id, body)
-        SELECT id, $3, $4 FROM tasks WHERE workspace_id = $1 AND id = $2
+        SELECT id, $3, $4 FROM tasks WHERE workspace_id = $1 AND id = $2 AND NOT archived FOR KEY SHARE
         RETURNING id, body, created_at
         ) SELECT added.*, t.project_id FROM added JOIN tasks t ON t.id = $2`, [workspaceId, taskId, user.id, body],
       );
@@ -703,7 +724,7 @@ export function createApp(db: Pool, origin: string, trustProxy: string | boolean
     let rollbackUpload = false;
     const result = await transaction(db, async (client) => {
       const { rows: [task] } = await client.query<{ project_id: string }>(
-        'SELECT project_id FROM tasks WHERE workspace_id = $1 AND id = $2 FOR UPDATE', [workspaceId, taskId],
+        'SELECT project_id FROM tasks WHERE workspace_id = $1 AND id = $2 AND NOT archived FOR UPDATE', [workspaceId, taskId],
       );
       if (!task) throw new HttpError(404, 'Task unavailable.');
       const count = await client.query<{ total: number }>('SELECT count(*)::int AS total FROM task_attachments WHERE task_id = $1', [taskId]);

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { Pool, type PoolClient } from 'pg';
 
-const migrations = ['001_initial.sql', '002_task_comments.sql', '003_task_planning.sql', '004_workspace_workflows.sql', '005_account_email.sql', '006_project_automations.sql', '007_cloud_attachments.sql', '008_account_preferences.sql'];
+const migrations = ['001_initial.sql', '002_task_comments.sql', '003_task_planning.sql', '004_workspace_workflows.sql', '005_account_email.sql', '006_project_automations.sql', '007_cloud_attachments.sql', '008_account_preferences.sql', '009_task_archive.sql'];
 export const schemaVersion = migrations.length;
 
 export function connect(connectionString: string) {

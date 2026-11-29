@@ -1,45 +1,26 @@
-'use client';
-
 import type { ReactNode } from 'react';
-import { Check, Folder } from 'lucide-react';
+import { ProjectProgress } from './kanban';
 import { Brand } from './brand';
-import { statuses } from './kanban';
-
-const previewTasks = {
-  todo: [
-    { number: 1, title: 'Draft release notes', label: 'Launch' },
-    { number: 4, title: 'Check signup flow', label: 'QA' },
-  ],
-  in_progress: [{ number: 2, title: 'Review the landing page', label: 'Design' }],
-  done: [
-    { number: 3, title: 'Confirm the release window', label: 'Launch' },
-    { number: 5, title: 'Prepare product screenshots', label: 'Design' },
-  ],
-};
 
 export function AuthLayout({ children }: { children: ReactNode }) {
   return <main className="auth-layout">
     <div className="auth-main"><Brand /><div className="auth-form">{children}</div></div>
     <aside className="auth-aside" aria-hidden="true">
-      <div className="auth-plates"><span /><span /><span /><span /></div>
       <div className="auth-preview">
-        <h2>See the work move.</h2>
-        <p>Plan the launch, move work across the board, and keep everyone on the same page.</p>
-        <div className="preview-board">
-          <div className="preview-heading">
-            <div><p className="preview-breadcrumb"><Folder size={14} />Projects</p><h3>Website launch</h3></div>
-            <span className="preview-progress"><Check size={15} />2 of 5 complete</span>
+        <h2>Keep the project <span>moving.</span></h2>
+        <p>Plan tasks, track deadlines, and keep your team on the same board.</p>
+        <div className="auth-showcase">
+          <div className="preview-task preview-task-back">
+            <div className="preview-task-meta"><span>WEB-1</span><span className="metadata-pill">Launch</span></div>
+            <strong>Draft release notes</strong>
+            <span className="hint">To do</span>
           </div>
-          <div className="preview-grid">
-            {statuses.map(({ id, label }) => <div className="preview-column" key={id}>
-              <div className="preview-column-title"><span><i data-status={id} />{label}</span><span>{previewTasks[id].length}</span></div>
-              {previewTasks[id].map((task) => <div className="preview-task" data-featured={id === 'in_progress'} key={task.number}>
-                <span className="preview-task-key">DEMO-{task.number}</span>
-                <strong>{task.title}</strong>
-                <span className="preview-task-label">{task.label}</span>
-              </div>)}
-            </div>)}
+          <div className="preview-task preview-task-front">
+            <div className="preview-task-meta"><span>WEB-2</span><span className="metadata-pill">Design</span></div>
+            <strong>Review the landing page</strong>
+            <span className="preview-task-status"><i data-status="in_progress" />In progress</span>
           </div>
+          <div className="preview-summary"><ProjectProgress completed={2} total={5} /></div>
         </div>
       </div>
     </aside>

@@ -11,12 +11,6 @@ Taskly is a project board for personal and team workspaces. It uses a Next.js cl
 
 </details>
 
-## Portfolio demo
-
-Run `pnpm install --frozen-lockfile` and `pnpm --filter @taskly/web dev`, then open [Try Demo](http://localhost:3000/demo). Select **Preview login** to see the Graphite sign-in screen with sample fields, or move a card to **In progress** on the board to get a sample Inbox notification. Select the **PR** profile avatar, then **Settings**, to open the settings panel. Use **Profile** to view the sample account, **Notifications** to toggle Inbox notifications, or **Demo data** to reset the board and Inbox. Changes stay in the browser.
-
-For Vercel, import the repository on the Hobby plan, choose `apps/web` as the **Root Directory**, and select the **Next.js** framework preset. The Vercel build shows the portfolio demo at `/`. If system environment variables are disabled, set `TASKLY_PORTFOLIO=1` in the project settings. The portfolio needs no API, database, or email environment variables. [Vercel project settings](https://vercel.com/docs/project-configuration/project-settings)
-
 ## Run locally
 
 Use Node.js 24, pnpm 10, and Docker with Compose. Copy `.env.example` to `.env`, then run:
@@ -28,11 +22,11 @@ pnpm db:migrate
 pnpm dev
 ```
 
-Open [Taskly](http://localhost:3000) and create an account. Open your profile avatar and select **Settings** to change your display name or pause new Inbox notifications. These settings are saved to your account and apply across workspaces.
+Open [Taskly](http://localhost:3000) and create an account. Select **My profile** from the avatar menu to see assignments in the current workspace or update your display name. Select **Settings** for board appearance and Inbox notifications. Board appearance is saved in this browser. Your display name and Inbox preferences are saved to your account.
 
 The browser accesses the API through the Next.js `/api/v1` rewrite. The local defaults are `http://localhost:3000` for Next.js and `http://127.0.0.1:4000` for Express. If you change the API address, set `TASKLY_API_URL` for the Next.js process. `APP_ORIGIN` must match the browser origin.
 
-## Try the demo
+## Explore with a sample project
 
 1. In your **Personal workspace**, select **Add sample project** to create the **Website launch** board with three tasks. **Draft release notes** is assigned to you.
 2. Open **Automations**. Choose **In progress** under **When a task moves to** and **Task assignees** under **Notify**, then select **Add rule**.
@@ -63,14 +57,15 @@ For an existing checkout, run `pnpm db:migrate` before starting the updated app.
 - Workspace search matches task IDs, titles, descriptions, project names, and labels. Activity records task mutations. In **Automations**, workspace owners can notify task assignees or workspace owners in the Inbox when a task enters a board status. Existing completion rules appear as Done rules for assignees.
 - Attachments support PDF, PNG, and JPEG up to 5 MB per file and 10 per task. The API authorizes downloads by workspace. Local development stores files in PostgreSQL by default.
 
-## Prepare a public demo
+## Production setup
 
-1. Set `NODE_ENV=production` on the API and configure `DATABASE_URL`, HTTPS `APP_ORIGIN`, `RESEND_API_KEY`, and `MAIL_FROM`. Use a verified sending domain. Production requires account email settings and gates workspace access on verification. The verification link must be opened while signed in to the matching account. Reset links expire after 30 minutes and revoke existing sessions when used. [Resend email API](https://resend.com/docs/api-reference/emails/send-email)
-2. Install from the workspace root with `pnpm install --frozen-lockfile`. Run `pnpm db:migrate` against the target database, then start the Express service with `pnpm --filter @taskly/api start`. When Next.js and Express run on separate hosts, set `HOST` for Express and configure `TRUST_PROXY` with the trusted proxy's address or CIDR. Keep the API on a private network.
-3. Set `TASKLY_API_URL` to the private API origin before running `pnpm --filter @taskly/web build`. If an HTTPS proxy runs on the same host, start the web service with `pnpm --filter @taskly/web start`. If the hosting platform needs a network listener, use `pnpm --filter @taskly/web exec next start --hostname 0.0.0.0`. Route browser requests through Next.js so sessions and live updates share the frontend origin.
-4. Confirm the API returns HTTP `204` from `/health/ready`. Open the hosted app in two browser profiles and confirm registration email delivery, password recovery, invitation acceptance, task changes, and live reconnect. In a verified demo account, use **Add sample project** in an empty workspace to check that visitors can create sample data and explore the board and calendar.
+Use Node.js 24, pnpm 10, and PostgreSQL. Run one API instance and route browser requests through Next.js so sessions and Socket.IO polling share the HTTPS frontend origin.
 
-The current demo setup targets a single API instance. The public demo needs a verified Resend sending domain.
+1. Run `pnpm install --frozen-lockfile` from the workspace root.
+2. In the API environment, set `NODE_ENV=production`, `DATABASE_URL`, `APP_ORIGIN` to the exact public HTTPS origin, and `RESEND_API_KEY` and `MAIL_FROM` for a verified sending domain. Keep these credentials in the API environment. Use `HOST` and `PORT` to configure the private listener. If the web proxy connects over a private network, configure `TRUST_PROXY` with its trusted address or CIDR. [Resend email API](https://resend.com/docs/api-reference/emails/send-email)
+3. Run `pnpm db:migrate` using the target database URL, then run `pnpm --filter @taskly/api start`. The API's `/health/live` checks the process, and `/health/ready` returns HTTP `204` when the database is reachable and migrations are current.
+4. Set `TASKLY_API_URL` to the private API origin in the web environment before running `pnpm --filter @taskly/web build`. Run `pnpm --filter @taskly/web start` on the web service's assigned port. For an HTTPS proxy on the same host, bind the web service locally using `pnpm --filter @taskly/web start --hostname 127.0.0.1`.
+5. Over HTTPS, verify sign-up email delivery, password reset, invite acceptance, and live board changes from two browser sessions.
 
 ## Enable cloud attachments
 

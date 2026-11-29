@@ -1,16 +1,29 @@
 'use client';
 
-import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Bell, CalendarDays, ChevronDown, Columns3, Eye, EyeOff, Folder, History, LayoutGrid, List, ListChecks, LogOut, Paperclip, Plus, Search, UserPlus, X } from 'lucide-react';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Bell, Check, ChevronDown, Eye, EyeOff, Folder, History, LayoutGrid, ListChecks, Paperclip, Plus, Search, UserPlus, X } from 'lucide-react';
 import { io } from 'socket.io-client';
 import { AuthLayout } from './auth-layout';
 import { AccountSettings, type AccountPreferences } from './account-settings';
 import { Brand } from './brand';
-import { Kanban, ProjectProgress, statuses, type Placement, type Status } from './kanban';
+import { BoardFilter, CardActions, SlidingSelection } from './board-controls';
+import { BoardSummary, Kanban, statuses, type Placement, type Status } from './kanban';
 import { capitalize, displayDate, priorities, ProjectAnalytics, Schedule, TaskMetadata, type Person, type ProjectTask, type Task } from './task-views';
 
 type User = AccountPreferences & { id: string; email: string; verificationRequired: boolean };
 type Workspace = { id: string; name: string; kind: 'personal' | 'team'; role: 'owner' | 'member' | 'viewer' };
+type WorkspaceSection = 'projects' | 'my-tasks' | 'search' | 'activity' | 'inbox';
+const workspaceViews = [
+  { id: 'projects', label: 'Projects', icon: <Folder size={16} aria-hidden /> },
+  { id: 'my-tasks', label: 'My Tasks', icon: <ListChecks size={16} aria-hidden /> },
+  { id: 'search', label: 'Search', icon: <Search size={16} aria-hidden /> },
+  { id: 'activity', label: 'Activity', icon: <History size={16} aria-hidden /> },
+  { id: 'inbox', label: 'Inbox', icon: <Bell size={16} aria-hidden /> },
+] as const;
+const projectViews = [
+  { id: 'board', label: 'Board' }, { id: 'list', label: 'List' }, { id: 'calendar', label: 'Calendar' },
+  { id: 'timeline', label: 'Timeline' }, { id: 'analytics', label: 'Analytics' }, { id: 'automations', label: 'Automations' },
+] as const;
 type Project = { id: string; name: string; key: string };
 type TaskComment = { id: string; body: string; author: string; created_at: string };
 const AccountName = createContext('');
@@ -38,9 +51,10 @@ function send<T>(path: string, data?: object, method = 'POST') {
 
 const message = (error: unknown) => error instanceof Error ? error.message : 'Something went wrong. Try again.';
 
-function ActionForm({ children, label, onSubmit }: {
+function ActionForm({ children, label, pendingLabel = 'Working…', onSubmit }: {
   children?: ReactNode;
   label: string;
+  pendingLabel?: string;
   onSubmit: (fields: FormData) => Promise<void>;
 }) {
   const [pending, setPending] = useState(false);
@@ -57,25 +71,22 @@ function ActionForm({ children, label, onSubmit }: {
   return <form onSubmit={submit} className="action-form">
     {children}
     {error && <p className="error" role="alert">{error}</p>}
-    <button className="primary" type="submit" disabled={pending}>{pending ? 'Working…' : label}</button>
+    <button className="primary action-submit" type="submit" disabled={pending}>
+      <span className="button-size" aria-hidden="true">{label}</span>
+      <span className="button-size" aria-hidden="true"><span className="button-spinner" />{pendingLabel}</span>
+      <span>{pending && <span className="button-spinner" aria-hidden="true" />}{pending ? pendingLabel : label}</span>
+    </button>
   </form>;
 }
 
 function Auth({ onSignIn, invitation }: { onSignIn: (user: User) => void; invitation: boolean }) {
   const [register, setRegister] = useState(false);
-  const [recovery, setRecovery] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-  useEffect(() => {
-    const controller = new AbortController();
-    api<{ passwordRecovery: boolean }>('/auth/options', { signal: controller.signal }).then((options) => {
-      if (!controller.signal.aborted) setRecovery(options.passwordRecovery);
-    }).catch(() => {});
-    return () => controller.abort();
-  }, []);
   return <AuthLayout>
-    <h1>{register ? 'Create your account' : 'Sign in to Taskly'}</h1>
+    <h1>{register ? 'Create your account' : 'Welcome back'}</h1>
     <p className="muted">{invitation ? 'Use the email address on your invitation.' : register ? 'Start with a personal workspace.' : 'Open your projects and team workspaces.'}</p>
-    <ActionForm key={String(register)} label={register ? 'Create account' : 'Sign in'} onSubmit={async (fields) => {
+    <ActionForm key={String(register)} label={register ? 'Create account' : 'Sign in'}
+      pendingLabel={register ? 'Creating account…' : 'Signing in…'} onSubmit={async (fields) => {
       onSignIn(await send<User>(`/auth/${register ? 'register' : 'login'}`, Object.fromEntries(fields)));
     }}>
       {register && <label>Name<input name="name" autoComplete="name" maxLength={80} required /></label>}
@@ -83,7 +94,7 @@ function Auth({ onSignIn, invitation }: { onSignIn: (user: User) => void; invita
       <div className="auth-field">
         <div className="auth-password-heading">
           <label htmlFor="auth-password">Password</label>
-          {!register && recovery && <a className="account-link" href="/account/recover">Forgot password?</a>}
+          {!register && <a className="account-link" href="/account/recover">Forgot password?</a>}
         </div>
         <div className="auth-password">
           <input id="auth-password" name="password" type={showPassword ? 'text' : 'password'} autoComplete={register ? 'new-password' : 'current-password'}
@@ -97,10 +108,9 @@ function Auth({ onSignIn, invitation }: { onSignIn: (user: User) => void; invita
       </div>
     </ActionForm>
     <div className="auth-switch">
-      <span>{register ? 'Already have an account?' : 'New to Taskly?'}</span>
+      <span>{register ? 'Already have an account?' : 'New here?'}</span>
       <button type="button" className="text-button" onClick={() => { setShowPassword(false); setRegister(!register); }}>{register ? 'Sign in' : 'Create an account'}</button>
     </div>
-    {!invitation && <a className="account-link" href="/demo">Try demo</a>}
   </AuthLayout>;
 }
 
@@ -110,12 +120,26 @@ function AccountShell({ children }: { children: ReactNode }) {
 
 export function AccountPage({ purpose }: { purpose: 'recover' | 'verify' | 'reset' }) {
   const [complete, setComplete] = useState(false);
+  const [recovery, setRecovery] = useState<'checking' | 'available' | 'unavailable' | 'failed'>('checking');
+  useEffect(() => {
+    if (purpose !== 'recover') return;
+    const controller = new AbortController();
+    api<{ passwordRecovery: boolean }>('/auth/options', { signal: controller.signal }).then(({ passwordRecovery }) => {
+      if (!controller.signal.aborted) setRecovery(passwordRecovery ? 'available' : 'unavailable');
+    }).catch(() => { if (!controller.signal.aborted) setRecovery('failed'); });
+    return () => controller.abort();
+  }, [purpose]);
   const heading = { recover: 'Reset your password', verify: 'Verify your email', reset: 'Choose a new password' }[purpose];
   const instruction = purpose === 'verify' ? 'Sign in to the account that requested this link, then confirm here.'
     : 'Use the email address associated with your Taskly account.';
   return <AccountShell>
     <h1>{heading}</h1>
-    {complete ? <p role="status">{purpose === 'recover' ? 'If an account matches, you’ll receive a password reset link.'
+    {purpose === 'recover' && recovery !== 'available' ? <>
+      {recovery === 'checking' && <p role="status">Checking password reset availability…</p>}
+      {recovery === 'unavailable' && <p className="muted">Password reset by email is unavailable on this instance.</p>}
+      {recovery === 'failed' && <><p className="error" role="alert">Could not check password reset availability.</p>
+        <button className="secondary" type="button" onClick={() => window.location.reload()}>Try again</button></>}
+    </> : complete ? <p role="status">{purpose === 'recover' ? 'If an account matches, you’ll receive a password reset link.'
       : purpose === 'verify' ? 'Email verified. You can open Taskly.' : 'Password updated. Sign in with your new password.'}</p>
       : <>
         {purpose !== 'reset' && <p className="muted">{instruction}</p>}
@@ -195,6 +219,7 @@ function Dashboard({ user, onSignOut, onSaveAccount }: {
 }) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>();
   const [selected, setSelected] = useState('');
+  const [section, setSection] = useState<WorkspaceSection>('projects');
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -210,6 +235,7 @@ function Dashboard({ user, onSignOut, onSaveAccount }: {
   const workspace = workspaces?.find((item) => item.id === selected);
 
   function selectWorkspace(id: string) {
+    if (id !== selected) setSection('projects');
     setSelected(id);
     const url = new URL(window.location.href);
     url.searchParams.set('workspace', id);
@@ -219,32 +245,40 @@ function Dashboard({ user, onSignOut, onSaveAccount }: {
   return <div className="dashboard">
     <a className="skip" href="#workspace-content">Skip to workspace</a>
     <header className="app-header"><Brand /><div className="account">
-      <span className="account-name">{user.name}</span>
-      <AccountSettings name={user.name} email={user.email} inboxEnabled={user.inboxEnabled} onSave={onSaveAccount} />
-      <button className="icon-button" aria-label="Sign out" title="Sign out" onClick={() => { onSignOut().catch((cause) => setError(message(cause))); }}><LogOut size={17} aria-hidden /></button></div></header>
+      <AccountSettings name={user.name} email={user.email} inboxEnabled={user.inboxEnabled} onSave={onSaveAccount}
+        onSignOut={() => { onSignOut().catch((cause) => setError(message(cause))); }}
+        loadTasks={workspace ? (signal) => api<ProjectTask[]>(`/workspaces/${workspace.id}/my-tasks`, { signal }) : undefined} />
+    </div></header>
     <aside className="sidebar" aria-label="Workspaces">
       <div className="side-heading"><h2>Workspaces</h2><button className="icon-button" aria-label="New team workspace" title="New team workspace" aria-expanded={creating} disabled={!workspaces} onClick={() => setCreating(!creating)}><Plus size={17} aria-hidden /></button></div>
-      {workspaces?.map((item) => <button className="workspace-button" key={item.id} aria-pressed={selected === item.id} onClick={() => selectWorkspace(item.id)}>
-        <Folder size={17} aria-hidden />{item.name}</button>)}
+      {workspace && workspaces && <label className="workspace-picker"><span className="sr-only">Switch workspace</span>
+        <span className="select-wrap"><select value={selected} onChange={(event) => selectWorkspace(event.target.value)}>
+          {workspaces.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select><ChevronDown size={16} aria-hidden /></span>
+      </label>}
       {creating && <ActionForm label="Create workspace" onSubmit={async (fields) => {
         const created = await send<Workspace>('/workspaces', Object.fromEntries(fields));
         setWorkspaces((items) => [...(items ?? []), created]);
         selectWorkspace(created.id);
         setCreating(false);
       }}><label>Team name<input name="name" maxLength={80} required /></label></ActionForm>}
+      {workspace && <SlidingSelection as="nav" className="workspace-nav" label="Workspace views"
+        options={workspaceViews} value={section} onChange={setSection} />}
     </aside>
     <main id="workspace-content" className="workspace-content" tabIndex={-1}>
       {error && <p className="error" role="alert">{error}</p>}
-      {workspace ? <AccountName.Provider value={user.name}><Projects key={workspace.id} workspace={workspace} /></AccountName.Provider>
+      {workspace ? <AccountName.Provider value={user.name}><Projects key={workspace.id} workspace={workspace}
+        section={section} setSection={setSection} /></AccountName.Provider>
         : !error && <p role="status">{workspaces ? 'Choose or create a workspace.' : 'Loading workspaces…'}</p>}
     </main>
   </div>;
 }
 
-function Projects({ workspace }: { workspace: Workspace }) {
+function Projects({ workspace, section, setSection }: {
+  workspace: Workspace; section: WorkspaceSection; setSection: (section: WorkspaceSection) => void;
+}) {
   const [projects, setProjects] = useState<Project[]>();
   const [selected, setSelected] = useState('');
-  const [section, setSection] = useState<'projects' | 'my-tasks' | 'search' | 'activity' | 'inbox'>('projects');
   const [panel, setPanel] = useState<'project' | 'invite'>();
   const [inviteLink, setInviteLink] = useState('');
   const [error, setError] = useState('');
@@ -271,7 +305,7 @@ function Projects({ workspace }: { workspace: Workspace }) {
       const created = await send<Project>(`${path}/projects`, Object.fromEntries(fields));
       setProjects((items) => [...(items ?? []), created]);
       setSelected(created.id);
-        setSection('projects');
+      setSection('projects');
       setPanel(undefined);
     }}><label>Project name<input name="name" maxLength={80} required /></label>
       <label>Project key<input name="key" placeholder="WEB" pattern="[A-Za-z][A-Za-z0-9]{1,7}" minLength={2} maxLength={8} required /><span className="hint">2–8 letters or numbers, starting with a letter.</span></label></ActionForm></div>}
@@ -284,16 +318,9 @@ function Projects({ workspace }: { workspace: Workspace }) {
       {inviteLink && <label className="invite-link">Share this link privately with the invitee<input readOnly value={inviteLink} onFocus={(event) => event.currentTarget.select()} /><span className="hint" role="status">Link created. It expires in 72 hours.</span></label>}
     </div>}
     {error && <p className="error" role="alert">{error}</p>}
-    <nav className="workspace-nav" aria-label="Workspace views">
-      <button className="secondary" aria-pressed={section === 'projects'} onClick={() => setSection('projects')}><Folder size={16} aria-hidden />Projects</button>
-      <button className="secondary" aria-pressed={section === 'my-tasks'} onClick={() => setSection('my-tasks')}><ListChecks size={16} aria-hidden />My Tasks</button>
-      <button className="secondary" aria-pressed={section === 'search'} onClick={() => setSection('search')}><Search size={16} aria-hidden />Search</button>
-      <button className="secondary" aria-pressed={section === 'activity'} onClick={() => setSection('activity')}><History size={16} aria-hidden />Activity</button>
-      <button className="secondary" aria-pressed={section === 'inbox'} onClick={() => setSection('inbox')}><Bell size={16} aria-hidden />Inbox</button>
-    </nav>
     {section === 'my-tasks' || section === 'search' ? <WorkspaceTasks key={section} workspace={workspace} search={section === 'search'} />
       : section === 'activity' || section === 'inbox' ? <WorkspaceEvents key={section} workspace={workspace} view={section} /> : <>
-    {!!projects?.length && <label className="project-picker">Project<span className="select-wrap"><select value={selected} onChange={(event) => setSelected(event.target.value)}>
+    {projects && projects.length > 1 && <label className="project-picker">Project<span className="select-wrap"><select value={selected} onChange={(event) => setSelected(event.target.value)}>
       {projects.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select><ChevronDown size={16} aria-hidden /></span></label>}
     {project ? <Board key={project.id} project={project} workspaceId={workspace.id} role={workspace.role} /> : !error && (
       projects ? <div className="empty-project"><LayoutGrid size={28} aria-hidden /><h1>No projects yet</h1><p className="muted">{workspace.role === 'owner' ? 'Create a project to start tracking tasks.' : 'Projects will appear here when an owner creates one.'}</p>
@@ -412,16 +439,38 @@ function WorkspaceEvents({ workspace, view }: { workspace: Workspace; view: 'act
   </section>;
 }
 
+type TaskMove = { id: string; status: Status; placement?: Placement };
+type BoardUndo = { kind: 'move' | 'archive'; task: Task; version: number; placement?: Placement };
+
+function placeTask(tasks: Task[], move: TaskMove, saved?: Partial<Task>) {
+  const task = tasks.find(({ id }) => id === move.id);
+  if (!task) return tasks;
+  const result = tasks.filter(({ id }) => id !== move.id);
+  const next = result.findIndex(({ id, status }) => id === move.placement?.nextId && status === move.status);
+  const previous = result.findIndex(({ id, status }) => id === move.placement?.previousId && status === move.status);
+  result.splice(next >= 0 ? next : previous >= 0 ? previous + 1 : result.length, 0, { ...task, status: move.status, ...saved });
+  return result;
+}
+
 function Board({ project, workspaceId, role }: { project: Project; workspaceId: string; role: Workspace['role'] }) {
   const accountName = useContext(AccountName);
   const readOnly = role === 'viewer';
   const [tasks, setTasks] = useState<Task[]>();
-  const [creating, setCreating] = useState(false);
-  const [view, setView] = useState<'board' | 'list' | 'calendar' | 'timeline' | 'analytics' | 'automations'>('board');
+  const [creating, setCreating] = useState<Status>();
+  const [view, setView] = useState<typeof projectViews[number]['id']>('board');
   const [priority, setPriority] = useState('');
   const [label, setLabel] = useState('');
   const [assignee, setAssignee] = useState('');
   const [moving, setMoving] = useState<string>();
+  const [pendingMove, setPendingMove] = useState<TaskMove>();
+  const [pendingArchive, setPendingArchive] = useState<string>();
+  const locked = useRef(false);
+  const loading = useRef<AbortController>(null);
+  const focusAfterMove = useRef<{ id: string; selector: string }>(null);
+  const section = useRef<HTMLElement>(null);
+  const createInput = useRef<HTMLInputElement>(null);
+  const [toast, setToast] = useState<{ text: string; undo?: BoardUndo }>();
+  const [toastPaused, setToastPaused] = useState(false);
   const [error, setError] = useState('');
   const [loadError, setLoadError] = useState('');
   const [openTaskId, setOpenTaskId] = useState('');
@@ -434,9 +483,7 @@ function Board({ project, workspaceId, role }: { project: Project; workspaceId: 
 
   useEffect(() => {
     const socket = io({
-      path: '/api/v1/live',
-      addTrailingSlash: false,
-      transports: ['polling'],
+      path: '/api/v1/live', addTrailingSlash: false, transports: ['polling'],
       auth: { workspaceId, projectId: project.id },
     });
     socket.on('connect', () => { setLive('live'); setRevision((value) => value + 1); });
@@ -448,87 +495,195 @@ function Board({ project, workspaceId, role }: { project: Project; workspaceId: 
 
   useEffect(() => {
     const controller = new AbortController();
+    loading.current = controller;
     api<Task[]>(taskPath, { signal: controller.signal }).then((data) => {
       if (controller.signal.aborted) return;
       setTasks(data);
       setLoadError('');
-    })
-      .catch((cause) => { if (!controller.signal.aborted) setLoadError(message(cause)); });
+    }).catch((cause) => { if (!controller.signal.aborted) setLoadError(message(cause)); });
     return () => controller.abort();
   }, [accountName, taskPath, revision]);
 
-  async function move(task: Task, status: Status, placement?: Placement) {
-    setMoving(task.id);
+  useEffect(() => {
+    if (!toast || toastPaused) return;
+    const timeout = window.setTimeout(() => setToast(undefined), 4500);
+    return () => window.clearTimeout(timeout);
+  }, [toast, toastPaused]);
+
+  useLayoutEffect(() => { if (creating) createInput.current?.focus(); }, [creating]);
+  useLayoutEffect(() => {
+    const target = focusAfterMove.current;
+    if (!target) return;
+    const card = [...(section.current?.querySelectorAll<HTMLElement>('[data-task-row]') ?? [])]
+      .find((node) => node.dataset.taskRow === target.id);
+    if (document.activeElement === document.body || card?.contains(document.activeElement)) {
+      card?.querySelector<HTMLElement>(target.selector)?.focus();
+    }
+    if (!moving) focusAfterMove.current = null;
+  }, [moving, pendingMove, tasks]);
+
+  function start(id: string) {
+    if (locked.current) return false;
+    locked.current = true;
+    setMoving(id);
     setError('');
-    try {
-      await send<Task>(`${path}/tasks/${task.id}/move`, { status, version: task.version, placement }, 'PATCH');
-      refresh();
-    } catch (cause) {
-      if (cause instanceof RequestError && cause.status === 409) {
-        refresh();
-        setError('The board changed before your move. Review the latest order and try again.');
-      } else setError(message(cause));
-    } finally { setMoving(undefined); }
+    setToast(undefined);
+    setToastPaused(false);
+    return true;
   }
 
-  const completed = tasks?.filter((task) => task.status === 'done').length ?? 0;
+  function finish() {
+    setMoving(undefined);
+    setPendingMove(undefined);
+    setPendingArchive(undefined);
+    locked.current = false;
+  }
+
+  function mutationError(cause: unknown) {
+    if (cause instanceof RequestError && (cause.status === 409 || cause.status === 404)) {
+      refresh();
+      setError('The board changed. Review the latest tasks and try again.');
+    } else setError(message(cause));
+  }
+
+  async function move(task: Task, status: Status, placement?: Placement, selector?: string, undoing = false) {
+    if (!start(task.id)) return;
+    if (selector) focusAfterMove.current = { id: task.id, selector };
+    const lane = tasks?.filter((item) => item.status === task.status) ?? [];
+    const index = lane.findIndex(({ id }) => id === task.id);
+    const previous = { previousId: lane[index - 1]?.id ?? null, nextId: lane[index + 1]?.id ?? null };
+    const change = { id: task.id, status, placement };
+    setPendingMove(change);
+    try {
+      const saved = await send<Task>(`${path}/tasks/${task.id}/move`, { status, version: task.version, placement }, 'PATCH');
+      loading.current?.abort();
+      setTasks((current) => current && placeTask(current, change, saved));
+      refresh();
+      setToast({ text: undoing ? 'Move undone' : 'Task moved', undo: undoing ? undefined : {
+        kind: 'move', task, placement: previous, version: saved.version,
+      } });
+    } catch (cause) { mutationError(cause); }
+    finally { finish(); }
+  }
+
+  async function archive(task: Task, version = task.version, archived = true) {
+    if (!start(task.id)) return;
+    const card = [...(section.current?.querySelectorAll<HTMLElement>('[data-task-row]') ?? [])]
+      .find((node) => node.dataset.taskRow === task.id);
+    let exit: Animation | undefined;
+    try {
+      if (archived && card && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        card.dataset.archiving = '';
+        exit = card.animate([
+          { opacity: 1, height: `${card.offsetHeight}px` },
+          { opacity: 0, height: '0px', paddingBlock: '0px', borderBlockWidth: '0px', marginBlockStart: '0px' },
+        ], { duration: 200, easing: 'ease-in-out', fill: 'forwards' });
+        await exit.finished.catch(() => undefined);
+      }
+      if (archived) setPendingArchive(task.id);
+      const saved = await send<{ version: number }>(`${path}/tasks/${task.id}/archive`, { version, archived }, 'PATCH');
+      loading.current?.abort();
+      if (archived) setTasks((current) => current?.filter(({ id }) => id !== task.id));
+      refresh();
+      setToast({ text: archived ? 'Task archived' : 'Task restored', undo: archived ? { kind: 'archive', task, version: saved.version } : undefined });
+    } catch (cause) { mutationError(cause); }
+    finally {
+      exit?.cancel();
+      if (card) delete card.dataset.archiving;
+      finish();
+    }
+  }
+
+  function undo(change: BoardUndo) {
+    if (change.kind === 'archive') { void archive(change.task, change.version, false); return; }
+    const current = tasks?.find(({ id }) => id === change.task.id);
+    if (current?.version === change.version) {
+      void move(current, change.task.status, change.placement, undefined, true);
+    } else {
+      setToast(undefined);
+      setError('This task changed after the move. Review its latest status before moving it again.');
+    }
+  }
+
   const labels = [...new Set((tasks ?? []).flatMap((task) => task.labels.map((name) => name.toLowerCase())))].sort();
   const assignees = [...new Map((tasks ?? []).flatMap((task) => task.assignees.map((person) => [person.id, person] as const))).values()]
     .sort((a, b) => a.name.localeCompare(b.name));
   const filtered = !!(priority || label || assignee);
-  const visible = (tasks ?? []).filter((task) => (!priority || task.priority === priority)
+  const displayed = useMemo(() => {
+    const current = tasks ?? [];
+    if (pendingMove) return placeTask(current, pendingMove);
+    return pendingArchive ? current.filter(({ id }) => id !== pendingArchive) : current;
+  }, [tasks, pendingMove, pendingArchive]);
+  const visible = useMemo(() => displayed.filter((task) => (!priority || task.priority === priority)
     && (!label || task.labels.some((item) => item.toLowerCase() === label))
-    && (!assignee || task.assignees.some(({ id }) => id === assignee)));
-  const taskCard = (task: Task, handle?: ReactNode) => <article className="task-card" key={task.id}>
-    <div className="task-card-top"><span className="task-id">{project.key}-{task.number}</span>{handle}</div>
+    && (!assignee || task.assignees.some(({ id }) => id === assignee))), [displayed, priority, label, assignee]);
+  const statusLabel = (status: Status) => statuses.find(({ id }) => id === status)?.label;
+  const taskCard = (task: Task, handle?: ReactNode) => <article className="task-card" key={task.id} data-task-row={task.id} aria-busy={moving === task.id || undefined}>
+    <div className="task-card-top"><span className="task-id">{project.key}-{task.number}</span>
+      {!readOnly && <div className="card-controls">{handle}<CardActions title={task.title} disabled={!!moving}
+        onOpen={() => setOpenTaskId(task.id)} onArchive={() => { void archive(task); }} /></div>}
+    </div>
     <h3><button className="task-title-button" onClick={() => setOpenTaskId(task.id)}>{task.title}</button></h3>
     {task.description && <p>{task.description}</p>}
     <TaskMetadata task={task} />
-    {readOnly ? <span className="task-status">{statuses.find(({ id }) => id === task.status)?.label}</span> : <div className="move-control">
-      <span className="select-wrap"><select aria-label={`Move ${task.title}`} value={task.status} disabled={!!moving} onChange={(event) => { void move(task, event.target.value as Status); }}>
+    {readOnly ? <span className="task-status status-pill">{statusLabel(task.status)}</span> : <span className="select-wrap status-pill">
+      <select aria-label={`Move ${task.title}`} value={task.status} disabled={!!moving}
+        onChange={(event) => { void move(task, event.target.value as Status, undefined, 'select'); }}>
         {statuses.map(({ id, label }) => <option value={id} key={id}>{label}</option>)}
-      </select><ChevronDown size={14} aria-hidden /></span></div>}
+      </select><ChevronDown size={12} aria-hidden />
+    </span>}
   </article>;
-  return <section aria-label="Project tasks">
-    <div className="project-title"><div><h1>{project.name}</h1></div>
-      {tasks && <ProjectProgress completed={completed} total={tasks.length} />}
-      {!readOnly && <button className="primary" aria-expanded={creating} disabled={!tasks} onClick={() => setCreating(!creating)}><Plus size={17} aria-hidden />New task</button>}</div>
-    {creating && <div className="inline-panel"><h2>New task</h2><ActionForm label="Create task" onSubmit={async (fields) => {
-      await send<Task>(taskPath, Object.fromEntries(fields));
-      refresh();
-      setCreating(false);
-    }}><label>Title<input name="title" maxLength={200} required /></label>
-      <label>Description<textarea name="description" rows={3} maxLength={5_000} /></label></ActionForm></div>}
+  return <section aria-label="Project tasks" ref={section}>
+    <div className="project-title"><div><p className="project-key">{project.key}</p><h1>{project.name}</h1></div>
+      {!readOnly && <button className="primary" aria-expanded={!!creating} disabled={!tasks}
+        onClick={() => setCreating(creating ? undefined : 'todo')}><Plus size={17} aria-hidden />New task</button>}
+    </div>
+    {tasks && <BoardSummary tasks={displayed} />}
+    {creating && <div className="inline-panel"><h2>New task · {statusLabel(creating)}</h2>
+      <ActionForm label="Create task" pendingLabel="Creating…" onSubmit={async (fields) => {
+        await send<Task>(taskPath, { ...Object.fromEntries(fields), status: creating });
+        refresh();
+        setCreating(undefined);
+      }}><label>Title<input ref={createInput} name="title" maxLength={200} required /></label>
+        <label>Description<textarea name="description" rows={3} maxLength={5_000} /></label></ActionForm>
+      <button className="text-button" onClick={() => setCreating(undefined)}>Cancel</button>
+    </div>}
     <div className="board-toolbar">
-      <div className="view-switch" role="group" aria-label="Project view">
-        <button aria-pressed={view === 'board'} onClick={() => setView('board')}><Columns3 size={16} aria-hidden />Board</button>
-        <button aria-pressed={view === 'list'} onClick={() => setView('list')}><List size={16} aria-hidden />List</button>
-        <button aria-pressed={view === 'calendar'} onClick={() => setView('calendar')}><CalendarDays size={16} aria-hidden />Calendar</button>
-        <button aria-pressed={view === 'timeline'} onClick={() => setView('timeline')}>Timeline</button>
-        <button aria-pressed={view === 'analytics'} onClick={() => setView('analytics')}>Analytics</button>
-        <button aria-pressed={view === 'automations'} onClick={() => setView('automations')}>Automations</button>
-      </div>
+      <SlidingSelection as="div" label="Project view" className="view-switch" options={projectViews} value={view} onChange={setView} />
       <span className="live-status" data-live={live} role="status">{live === 'live' ? 'Live updates on' : live === 'offline' ? 'Live updates offline' : 'Connecting…'}</span>
       {live === 'offline' && <button className="secondary" onClick={() => { setError(''); refresh(); }}>Refresh board</button>}
     </div>
     {error && <p className="error" role="alert">{error}</p>}
     {loadError && <p className="error" role="alert">{loadError} <button className="text-button" onClick={refresh}>Retry</button></p>}
     {tasks && view !== 'analytics' && view !== 'automations' && <div className="task-filters" aria-label="Task filters" role="group">
-      <label>Priority<select value={priority} onChange={(event) => setPriority(event.target.value)}><option value="">All priorities</option>{priorities.map((value) => <option key={value} value={value}>{capitalize(value)}</option>)}</select></label>
-      <label>Label<select value={label} onChange={(event) => setLabel(event.target.value)}><option value="">All labels</option>{labels.map((value) => <option key={value}>{value}</option>)}</select></label>
-      <label>Assignee<select value={assignee} onChange={(event) => setAssignee(event.target.value)}><option value="">All assignees</option>{assignees.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
-      {filtered && <button className="secondary" onClick={() => { setPriority(''); setLabel(''); setAssignee(''); }}>Clear filters</button>}
+      <BoardFilter label="Priority" value={priority} options={priorities.map((value) => ({ value, label: capitalize(value) }))} onChange={setPriority} />
+      <BoardFilter label="Label" value={label} options={labels.map((value) => ({ value, label: value }))} onChange={setLabel} />
+      <BoardFilter label="Assignee" value={assignee} options={assignees.map(({ id, name }) => ({ value: id, label: name }))} onChange={setAssignee} />
+      {filtered && <button className="text-button" onClick={() => { setPriority(''); setLabel(''); setAssignee(''); }}>Clear filters</button>}
     </div>}
     {tasks && filtered && !readOnly && view === 'board' && <p className="hint drag-hint">Clear filters to drag and reorder cards.</p>}
-    {!tasks && !loadError && <p role="status">Loading tasks…</p>}
-    {tasks && view === 'board' && <Kanban tasks={visible} readOnly={readOnly || filtered} saving={!!moving} renderTask={taskCard} onMove={move} />}
+    {!tasks && !loadError && <><p className="sr-only" role="status">Loading tasks…</p>
+      <div className="board-grid board-skeleton" aria-hidden="true">{statuses.map(({ id, label }) => <div className="board-column" key={id}>
+        <p className="column-name">{label}</p><div className="skeleton-card" /><div className="skeleton-card" />
+      </div>)}</div></>}
+    {tasks && view === 'board' && <Kanban tasks={visible} readOnly={readOnly || filtered} saving={!!moving} pendingId={moving}
+      renderTask={taskCard} onMove={(task, status, placement, keyboard) => { void move(task, status, placement, keyboard ? '.drag-handle' : undefined); }}
+      onAdd={readOnly ? undefined : setCreating} />}
     {tasks && view === 'list' && <div className="task-list"><h2 className="sr-only">All tasks</h2>{visible.length ? visible.map((task) => taskCard(task)) : <p className="muted">No matching tasks.</p>}</div>}
     {tasks && (view === 'calendar' || view === 'timeline') && <Schedule tasks={visible} kind={view} openTask={setOpenTaskId} />}
-    {tasks && view === 'analytics' && <ProjectAnalytics tasks={tasks} />}
+    {tasks && view === 'analytics' && <ProjectAnalytics tasks={displayed} />}
     {view === 'automations' && <ProjectAutomations path={`${path}/projects/${project.id}/automation/rules`} canEdit={role === 'owner'} revision={revision} onRefresh={refresh} />}
     {openTask && <TaskDetails key={openTask.id} task={openTask} taskKey={`${project.key}-${openTask.number}`}
       path={`${path}/tasks/${openTask.id}`} workspacePath={path} readOnly={readOnly} revision={revision}
       onRefresh={refresh} onClose={() => setOpenTaskId('')} />}
+    {toast && <div className="board-toast" onMouseEnter={() => setToastPaused(true)} onMouseLeave={(event) => setToastPaused(event.currentTarget.matches(':focus-within'))}
+      onFocus={() => setToastPaused(true)} onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setToastPaused(event.currentTarget.matches(':hover'));
+      }}>
+      <Check size={18} aria-hidden /><span role="status">{toast.text}</span>
+      {toast.undo && <button className="text-button" onClick={() => { if (toast.undo) undo(toast.undo); }}>Undo</button>}
+      <button className="icon-button" aria-label="Dismiss notice" onClick={() => setToast(undefined)}><X size={16} aria-hidden /></button>
+    </div>}
   </section>;
 }
 

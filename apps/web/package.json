@@ -4,7 +4,7 @@
   "scripts": {
     "dev": "next dev --hostname localhost",
     "build": "next build",
-    "start": "next start --hostname localhost",
+    "start": "next start",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
