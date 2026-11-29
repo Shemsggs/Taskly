@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Bell, CalendarDays, Check, ChevronDown, Columns3, Eye, EyeOff, Folder, History, LayoutGrid, List, ListChecks, LogOut, Paperclip, Plus, Search, UserPlus, X } from 'lucide-react';
 import { io } from 'socket.io-client';
+import { AuthLayout } from './auth-layout';
 import { Brand } from './brand';
 import { Kanban, statuses, type Placement, type Status } from './kanban';
 import { capitalize, displayDate, priorities, ProjectAnalytics, Schedule, TaskMetadata, type Person, type ProjectTask, type Task } from './task-views';
@@ -69,80 +70,36 @@ function Auth({ onSignIn, invitation }: { onSignIn: (user: User) => void; invita
     }).catch(() => {});
     return () => controller.abort();
   }, []);
-  return <main className="auth-layout">
-    <div className="auth-main">
-      <Brand />
-      <div className="auth-form">
-        <h1>{register ? 'Create your account' : 'Sign in to Taskly'}</h1>
-        <p className="muted">{invitation ? 'Use the email address on your invitation.' : register ? 'Start with a personal workspace.' : 'Open your projects and team workspaces.'}</p>
-        <ActionForm key={String(register)} label={register ? 'Create account' : 'Sign in'} onSubmit={async (fields) => {
-          onSignIn(await send<User>(`/auth/${register ? 'register' : 'login'}`, Object.fromEntries(fields)));
-        }}>
-          {register && <label>Name<input name="name" autoComplete="name" maxLength={80} required /></label>}
-          <label>Email<input type="email" name="email" autoComplete="email" maxLength={254} required /></label>
-          <div className="auth-field">
-            <div className="auth-password-heading">
-              <label htmlFor="auth-password">Password</label>
-              {!register && recovery && <a className="account-link" href="/account/recover">Forgot password?</a>}
-            </div>
-            <div className="auth-password">
-              <input id="auth-password" name="password" type={showPassword ? 'text' : 'password'} autoComplete={register ? 'new-password' : 'current-password'}
-                aria-describedby={register ? 'auth-password-hint' : undefined} minLength={register ? 12 : undefined} maxLength={128} required />
-              <button type="button" className="icon-button" aria-label={showPassword ? 'Hide password' : 'Show password'}
-                aria-controls="auth-password" onClick={() => setShowPassword(!showPassword)}>
-                {showPassword ? <EyeOff size={19} aria-hidden /> : <Eye size={19} aria-hidden />}
-              </button>
-            </div>
-            {register && <p id="auth-password-hint" className="hint">At least 12 characters.</p>}
-          </div>
-        </ActionForm>
-        <div className="auth-switch">
-          <span>{register ? 'Already have an account?' : 'New to Taskly?'}</span>
-          <button type="button" className="text-button" onClick={() => { setShowPassword(false); setRegister(!register); }}>{register ? 'Sign in' : 'Create an account'}</button>
+  return <AuthLayout>
+    <h1>{register ? 'Create your account' : 'Sign in to Taskly'}</h1>
+    <p className="muted">{invitation ? 'Use the email address on your invitation.' : register ? 'Start with a personal workspace.' : 'Open your projects and team workspaces.'}</p>
+    <ActionForm key={String(register)} label={register ? 'Create account' : 'Sign in'} onSubmit={async (fields) => {
+      onSignIn(await send<User>(`/auth/${register ? 'register' : 'login'}`, Object.fromEntries(fields)));
+    }}>
+      {register && <label>Name<input name="name" autoComplete="name" maxLength={80} required /></label>}
+      <label>Email<input type="email" name="email" autoComplete="email" maxLength={254} required /></label>
+      <div className="auth-field">
+        <div className="auth-password-heading">
+          <label htmlFor="auth-password">Password</label>
+          {!register && recovery && <a className="account-link" href="/account/recover">Forgot password?</a>}
         </div>
-        {!invitation && <a className="account-link" href="/demo">Try demo</a>}
+        <div className="auth-password">
+          <input id="auth-password" name="password" type={showPassword ? 'text' : 'password'} autoComplete={register ? 'new-password' : 'current-password'}
+            aria-describedby={register ? 'auth-password-hint' : undefined} minLength={register ? 12 : undefined} maxLength={128} required />
+          <button type="button" className="icon-button" aria-label={showPassword ? 'Hide password' : 'Show password'}
+            aria-controls="auth-password" onClick={() => setShowPassword(!showPassword)}>
+            {showPassword ? <EyeOff size={19} aria-hidden /> : <Eye size={19} aria-hidden />}
+          </button>
+        </div>
+        {register && <p id="auth-password-hint" className="hint">At least 12 characters.</p>}
       </div>
+    </ActionForm>
+    <div className="auth-switch">
+      <span>{register ? 'Already have an account?' : 'New to Taskly?'}</span>
+      <button type="button" className="text-button" onClick={() => { setShowPassword(false); setRegister(!register); }}>{register ? 'Sign in' : 'Create an account'}</button>
     </div>
-    <AuthPreview />
-  </main>;
-}
-
-const previewTasks = {
-  todo: [
-    { number: 1, title: 'Draft release notes', label: 'Launch' },
-    { number: 4, title: 'Check signup flow', label: 'QA' },
-  ],
-  in_progress: [{ number: 2, title: 'Review the landing page', label: 'Design' }],
-  done: [
-    { number: 3, title: 'Confirm the release window', label: 'Launch' },
-    { number: 5, title: 'Prepare product screenshots', label: 'Design' },
-  ],
-};
-
-function AuthPreview() {
-  return <aside className="auth-aside" aria-hidden="true">
-    <div className="auth-plates"><span /><span /><span /><span /></div>
-    <div className="auth-preview">
-      <h2>A shared project board</h2>
-      <p>Organize tasks, keep track of deadlines, and see what’s moving.</p>
-      <div className="preview-board">
-        <div className="preview-heading">
-          <div><p className="preview-breadcrumb"><Folder size={14} />Projects</p><h3>Website launch</h3></div>
-          <span className="preview-progress"><Check size={15} />2 of 5 complete</span>
-        </div>
-        <div className="preview-grid">
-          {statuses.map(({ id, label }) => <div className="preview-column" key={id}>
-            <div className="preview-column-title"><span><i data-status={id} />{label}</span><span>{previewTasks[id].length}</span></div>
-            {previewTasks[id].map((task) => <div className="preview-task" data-featured={id === 'in_progress'} key={task.number}>
-              <span className="preview-task-key">DEMO-{task.number}</span>
-              <strong>{task.title}</strong>
-              <span className="preview-task-label">{task.label}</span>
-            </div>)}
-          </div>)}
-        </div>
-      </div>
-    </div>
-  </aside>;
+    {!invitation && <a className="account-link" href="/demo">Try demo</a>}
+  </AuthLayout>;
 }
 
 function AccountShell({ children }: { children: ReactNode }) {

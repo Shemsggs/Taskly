@@ -76,7 +76,10 @@ export function PortfolioDemo() {
     <a className="skip" href="#demo-content">Skip to demo</a>
     <header className="app-header demo-header">
       <Brand />
-      <a className="account-link" href="https://github.com/Shemsggs/Taskly">Source code <ArrowUpRight size={15} aria-hidden /></a>
+      <nav className="toolbar-actions" aria-label="Portfolio links">
+        <a className="account-link" href="/demo/login">Preview login</a>
+        <a className="account-link" href="https://github.com/Shemsggs/Taskly">Source code <ArrowUpRight size={15} aria-hidden /></a>
+      </nav>
     </header>
     <main className="demo-content" id="demo-content" tabIndex={-1}>
       <h1>Taskly portfolio demo</h1>

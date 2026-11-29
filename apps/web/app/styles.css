@@ -79,11 +79,11 @@ input::file-selector-button {
 .auth-form { align-self: center; margin-block: 3rem; }
 .auth-form h1 { font-size: clamp(2.3rem, 3.45vw, 3.45rem); font-weight: 740; }
 .auth-form > p { margin-top: .55rem; }
-.auth-form form { margin-top: 2rem; gap: 1.1rem; }
+.auth-form .action-form { margin-top: 2rem; gap: 1.1rem; }
 .auth-form label, .auth-field { gap: .45rem; }
-.auth-form input, .auth-form form > .primary { min-height: 3.25rem; border-radius: .65rem; }
+.auth-form input, .auth-form .action-form > .primary { min-height: 3.25rem; border-radius: .65rem; }
 .auth-form input { padding-inline: .85rem; background: var(--surface); }
-.auth-form form > .primary { margin-top: .2rem; }
+.auth-form .action-form > .primary { margin-top: .2rem; text-decoration: none; }
 .auth-field { display: grid; }
 .auth-password-heading { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; }
 .auth-password-heading .account-link { min-height: 0; }
@@ -307,6 +307,7 @@ input::file-selector-button {
 .automation-rules li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; padding: .65rem 0; border-bottom: 1px solid var(--border); }
 
 .demo-page { min-height: 100svh; background: linear-gradient(165deg, #1c1c20, var(--canvas) 28rem); }
+.demo-header .toolbar-actions { justify-content: flex-end; gap: 0 .75rem; }
 .demo-header .account-link { gap: .35rem; text-decoration: none; }
 .demo-header .account-link:hover { text-decoration: underline; }
 .demo-content { max-width: 88rem; margin-inline: auto; padding: 2rem clamp(1rem, 4vw, 3rem) 3rem; }
