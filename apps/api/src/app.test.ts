@@ -258,6 +258,39 @@ test('workspace permissions and live task collaboration', { timeout: 30_000 }, a
   assert.equal((await request(markRead, { ...owner, method: 'PATCH' })).status, 404);
   assert.equal((await request(markRead, { ...member, method: 'PATCH' })).status, 204);
 
+  const rules = `${rule}/rules`;
+  const assigneeRule = `${rules}/in_progress/assignees`;
+  const ownerRule = `${rules}/in_progress/owners`;
+  const enable = { method: 'PUT', body: { enabled: true } };
+  assert.equal((await request(rules, outsider)).status, 404);
+  assert.equal((await request(assigneeRule, { ...member, ...enable })).status, 403);
+  assert.equal((await request(`${rules}/in_progress/everyone`, { ...owner, ...enable })).status, 422);
+  assert.equal((await request(assigneeRule, { ...owner, ...enable })).status, 204);
+  assert.equal((await request(assigneeRule, { ...owner, ...enable })).status, 204);
+  assert.equal((await request(ownerRule, { ...owner, ...enable })).status, 204);
+  assert.deepEqual((await (await request(rules, member)).json()).data, [
+    { status: 'done', recipient: 'assignees' },
+    { status: 'in_progress', recipient: 'assignees' },
+    { status: 'in_progress', recipient: 'owners' },
+  ]);
+
+  const ownerId = members.find(({ name }) => name === 'Owner')!.id;
+  assert.equal((await request(`${taskPath}/planning`, { ...owner, ...planning, body: {
+    ...planning.body, version: reopenedTask.version + 1, assignee_ids: [memberId, ownerId],
+  } })).status, 204);
+  const enterProgress = { method: 'PATCH', body: { status: 'in_progress', version: reopenedTask.version + 2 } };
+  assert.equal((await request(move, { ...member, ...enterProgress })).status, 200);
+  assert.equal((await request(move, { ...member, ...enterProgress })).status, 409);
+  assert.equal((await request(move, { ...member, ...enterProgress, body: { ...enterProgress.body, version: enterProgress.body.version + 1 } })).status, 200);
+  for (const recipient of [owner, member]) {
+    const { data: received } = await (await request(`${scope}/notifications`, recipient)).json();
+    assert.equal(received.filter((item: { kind: string }) => item.kind === 'moved_to_in_progress').length, 1);
+  }
+  assert.equal((await request(ownerRule, { ...owner, method: 'PUT', body: { enabled: false } })).status, 204);
+  assert.deepEqual((await (await request(rules, member)).json()).data, [
+    { status: 'done', recipient: 'assignees' }, { status: 'in_progress', recipient: 'assignees' },
+  ]);
+
   const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9skAAAAASUVORK5CYII=', 'base64');
   const file = await fetch(`${endpoint}${taskPath}/attachments?name=sample.png`, {
     method: 'POST', headers: { origin, cookie: member.cookie, 'content-type': 'application/octet-stream' }, body: bytes,

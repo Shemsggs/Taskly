@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Bell, CalendarDays, Check, ChevronDown, Columns3, Folder, History, LayoutGrid, List, ListChecks, LogOut, Paperclip, Plus, Search, UserPlus, X } from 'lucide-react';
+import { Bell, CalendarDays, Check, ChevronDown, Columns3, Eye, EyeOff, Folder, History, LayoutGrid, List, ListChecks, LogOut, Paperclip, Plus, Search, UserPlus, X } from 'lucide-react';
 import { io } from 'socket.io-client';
 import { Kanban, statuses, type Placement, type Status } from './kanban';
 import { capitalize, displayDate, priorities, ProjectAnalytics, Schedule, TaskMetadata, type Person, type ProjectTask, type Task } from './task-views';
@@ -10,6 +10,10 @@ type User = { id: string; name: string; email: string; verificationRequired: boo
 type Workspace = { id: string; name: string; kind: 'personal' | 'team'; role: 'owner' | 'member' | 'viewer' };
 type Project = { id: string; name: string; key: string };
 type TaskComment = { id: string; body: string; author: string; created_at: string };
+const notificationLabels = {
+  assigned: 'Assigned to you', completed: 'Task completed',
+  moved_to_todo: 'Moved to To do', moved_to_in_progress: 'Moved to In progress',
+};
 const commentDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 class RequestError extends Error {
@@ -60,6 +64,7 @@ function ActionForm({ children, label, onSubmit }: {
 function Auth({ onSignIn, invitation }: { onSignIn: (user: User) => void; invitation: boolean }) {
   const [register, setRegister] = useState(false);
   const [recovery, setRecovery] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     api<{ passwordRecovery: boolean }>('/auth/options', { signal: controller.signal }).then((options) => {
@@ -72,35 +77,78 @@ function Auth({ onSignIn, invitation }: { onSignIn: (user: User) => void; invita
       <Brand />
       <div className="auth-form">
         <h1>{register ? 'Create your account' : 'Sign in to Taskly'}</h1>
-        <p className="muted">{invitation ? 'Use the email address your invitation was sent to.' : 'Manage projects and track work in one place.'}</p>
+        <p className="muted">{invitation ? 'Use the email address on your invitation.' : register ? 'Start with a personal workspace.' : 'Open your projects and team workspaces.'}</p>
         <ActionForm key={String(register)} label={register ? 'Create account' : 'Sign in'} onSubmit={async (fields) => {
           onSignIn(await send<User>(`/auth/${register ? 'register' : 'login'}`, Object.fromEntries(fields)));
         }}>
           {register && <label>Name<input name="name" autoComplete="name" maxLength={80} required /></label>}
           <label>Email<input type="email" name="email" autoComplete="email" maxLength={254} required /></label>
-          <label>Password<input type="password" name="password" autoComplete={register ? 'new-password' : 'current-password'} minLength={register ? 12 : undefined} maxLength={128} required />
-            {register && <span className="hint">At least 12 characters.</span>}
-          </label>
+          <div className="auth-field">
+            <div className="auth-password-heading">
+              <label htmlFor="auth-password">Password</label>
+              {!register && recovery && <a className="account-link" href="/account/recover">Forgot password?</a>}
+            </div>
+            <div className="auth-password">
+              <input id="auth-password" name="password" type={showPassword ? 'text' : 'password'} autoComplete={register ? 'new-password' : 'current-password'}
+                aria-describedby={register ? 'auth-password-hint' : undefined} minLength={register ? 12 : undefined} maxLength={128} required />
+              <button type="button" className="icon-button" aria-label={showPassword ? 'Hide password' : 'Show password'}
+                aria-controls="auth-password" onClick={() => setShowPassword(!showPassword)}>
+                {showPassword ? <EyeOff size={19} aria-hidden /> : <Eye size={19} aria-hidden />}
+              </button>
+            </div>
+            {register && <p id="auth-password-hint" className="hint">At least 12 characters.</p>}
+          </div>
         </ActionForm>
-        <p className="auth-switch">{register ? 'Already have an account?' : 'New to Taskly?'}{' '}
-          <button type="button" className="text-button" onClick={() => setRegister(!register)}>{register ? 'Sign in' : 'Create an account'}</button>
-        </p>
-        {!register && recovery && <a className="account-link" href="/account/recover">Forgot password?</a>}
+        <div className="auth-switch">
+          <span>{register ? 'Already have an account?' : 'New to Taskly?'}</span>
+          <button type="button" className="text-button" onClick={() => { setShowPassword(false); setRegister(!register); }}>{register ? 'Sign in' : 'Create an account'}</button>
+        </div>
       </div>
     </div>
-    <div className="auth-aside" aria-hidden>
-      <div className="preview-title">A board for every project.</div>
+    <AuthPreview />
+  </main>;
+}
+
+const previewTasks = {
+  todo: [
+    { number: 1, title: 'Draft release notes', label: 'Launch' },
+    { number: 4, title: 'Check signup flow', label: 'QA' },
+  ],
+  in_progress: [{ number: 2, title: 'Review the landing page', label: 'Design' }],
+  done: [
+    { number: 3, title: 'Confirm the release window', label: 'Launch' },
+    { number: 5, title: 'Prepare product screenshots', label: 'Design' },
+  ],
+};
+
+function AuthPreview() {
+  return <aside className="auth-aside" aria-hidden="true">
+    <div className="auth-plates"><span /><span /><span /><span /></div>
+    <div className="auth-preview">
+      <h2>A shared project board</h2>
+      <p>Organize tasks, keep track of deadlines, and see what’s moving.</p>
       <div className="preview-board">
-        <div className="preview-heading"><LayoutGrid size={18} /> Website launch</div>
+        <div className="preview-heading">
+          <div><p className="preview-breadcrumb"><Folder size={14} />Projects</p><h3>Website launch</h3></div>
+          <span className="preview-progress"><Check size={15} />2 of 5 complete</span>
+        </div>
         <div className="preview-grid">
-          {statuses.map(({ id, label }, index) => <div className="preview-column" key={id}>
-            <div className="column-name"><i data-status={id} />{label}</div>
-            <div className="preview-task"><span>WEB-{index + 1}</span>{['Write release notes', 'Review landing page', 'Approve the launch plan'][index]}</div>
+          {statuses.map(({ id, label }) => <div className="preview-column" key={id}>
+            <div className="preview-column-title"><span><i data-status={id} />{label}</span><span>{previewTasks[id].length}</span></div>
+            {previewTasks[id].map((task) => <div className="preview-task" data-featured={id === 'in_progress'} key={task.number}>
+              <span className="preview-task-key">DEMO-{task.number}</span>
+              <strong>{task.title}</strong>
+              <span className="preview-task-label">{task.label}</span>
+            </div>)}
           </div>)}
         </div>
       </div>
     </div>
-  </main>;
+  </aside>;
+}
+
+function AccountShell({ children }: { children: ReactNode }) {
+  return <main className="account-layout"><div className="centered"><Brand />{children}</div></main>;
 }
 
 export function AccountPage({ purpose }: { purpose: 'recover' | 'verify' | 'reset' }) {
@@ -108,8 +156,8 @@ export function AccountPage({ purpose }: { purpose: 'recover' | 'verify' | 'rese
   const heading = { recover: 'Reset your password', verify: 'Verify your email', reset: 'Choose a new password' }[purpose];
   const instruction = purpose === 'verify' ? 'Sign in to the account that requested this link, then confirm here.'
     : 'Use the email address associated with your Taskly account.';
-  return <main className="centered">
-    <Brand /><h1>{heading}</h1>
+  return <AccountShell>
+    <h1>{heading}</h1>
     {complete ? <p role="status">{purpose === 'recover' ? 'If an account matches, you’ll receive a password reset link.'
       : purpose === 'verify' ? 'Email verified. You can open Taskly.' : 'Password updated. Sign in with your new password.'}</p>
       : <>
@@ -128,23 +176,22 @@ export function AccountPage({ purpose }: { purpose: 'recover' | 'verify' | 'rese
         </ActionForm>
       </>}
     <a className="account-link" href="/">Back to Taskly</a>
-  </main>;
+  </AccountShell>;
 }
 
 function VerifyAccount({ user, onSignOut }: { user: User; onSignOut: () => Promise<void> }) {
   const [requested, setRequested] = useState(false);
-  return <main className="centered"><Brand /><h1>Check your email</h1>
+  return <AccountShell><h1>Check your email</h1>
     <p className="muted">Open the verification link sent to {user.email}, then return here.</p>
     <ActionForm label="Resend verification link" onSubmit={async () => { await send('/auth/resend-verification'); setRequested(true); }} />
     {requested && <p role="status">Verification link requested.</p>}
     <button className="secondary" onClick={() => window.location.reload()}>Check verification</button>
     <ActionForm label="Sign out" onSubmit={onSignOut} />
-  </main>;
+  </AccountShell>;
 }
 
 function Invite({ user, onSignOut }: { user: User; onSignOut: () => Promise<void> }) {
-  return <main className="centered">
-    <Brand />
+  return <AccountShell>
     <h1>Join your team</h1>
     <p className="muted">Signed in as {user.email}.</p>
     <ActionForm label="Accept invitation" onSubmit={async () => {
@@ -152,7 +199,7 @@ function Invite({ user, onSignOut }: { user: User; onSignOut: () => Promise<void
       window.location.replace(`/?workspace=${encodeURIComponent(workspaceId)}`);
     }} />
     <ActionForm label="Sign out" onSubmit={onSignOut} />
-  </main>;
+  </AccountShell>;
 }
 
 export function Taskly({ invitation = false }: { invitation?: boolean }) {
@@ -174,9 +221,9 @@ export function Taskly({ invitation = false }: { invitation?: boolean }) {
     setUser(null);
   }
 
-  if (error) return <main className="centered"><Brand /><p className="error" role="alert">{error}</p>
-    <button className="secondary" onClick={() => { setError(''); setAttempt(attempt + 1); }}>Try again</button></main>;
-  if (user === undefined) return <main className="centered"><Brand /><p role="status">Opening Taskly…</p></main>;
+  if (error) return <AccountShell><p className="error" role="alert">{error}</p>
+    <button className="secondary" onClick={() => { setError(''); setAttempt(attempt + 1); }}>Try again</button></AccountShell>;
+  if (user === undefined) return <AccountShell><p role="status">Opening Taskly…</p></AccountShell>;
   if (user === null) return <Auth onSignIn={setUser} invitation={invitation} />;
   if (user.verificationRequired) return <VerifyAccount user={user} onSignOut={signOut} />;
   if (invitation) return <Invite user={user} onSignOut={signOut} />;
@@ -352,7 +399,7 @@ function WorkspaceTasks({ workspace, search }: { workspace: Workspace; search: b
 }
 
 function WorkspaceEvents({ workspace, view }: { workspace: Workspace; view: 'activity' | 'inbox' }) {
-  type Entry = { id: string; task_id: string; title: string; created_at: string; action?: string; actor?: string; kind?: string; read_at?: string | null };
+  type Entry = { id: string; task_id: string; title: string; created_at: string; action?: string; actor?: string; kind?: keyof typeof notificationLabels; read_at?: string | null };
   const [items, setItems] = useState<Entry[]>();
   const [openId, setOpenId] = useState('');
   const [openTask, setOpenTask] = useState<ProjectTask>();
@@ -384,7 +431,7 @@ function WorkspaceEvents({ workspace, view }: { workspace: Workspace; view: 'act
     {error && <p role="alert" className="error">{error}</p>}
     {items?.length ? <ul className="assigned-list">
       {items.map((item) => <li key={item.id}>
-        <div><p className="hint">{inbox ? item.kind === 'assigned' ? 'Assigned to you' : 'Task completed' : `${item.actor} ${item.action === 'planned' ? 'updated planning for' : item.action === 'commented' ? 'commented on' : item.action === 'attached' ? 'added a file to' : item.action}`}</p>
+        <div><p className="hint">{item.kind ? notificationLabels[item.kind] : `${item.actor} ${item.action === 'planned' ? 'updated planning for' : item.action === 'commented' ? 'commented on' : item.action === 'attached' ? 'added a file to' : item.action}`}</p>
           <h2><button className="task-title-button" onClick={() => { setOpenTask(undefined); setOpenId(item.task_id); }}>{item.title}</button></h2>
           <time className="hint" dateTime={item.created_at}>{commentDate.format(new Date(item.created_at))}</time></div>
         {inbox && !item.read_at && <button className="secondary" onClick={() => {
@@ -402,7 +449,7 @@ function Board({ project, workspaceId, role }: { project: Project; workspaceId: 
   const readOnly = role === 'viewer';
   const [tasks, setTasks] = useState<Task[]>();
   const [creating, setCreating] = useState(false);
-  const [view, setView] = useState<'board' | 'list' | 'calendar' | 'timeline' | 'analytics'>('board');
+  const [view, setView] = useState<'board' | 'list' | 'calendar' | 'timeline' | 'analytics' | 'automations'>('board');
   const [priority, setPriority] = useState('');
   const [label, setLabel] = useState('');
   const [assignee, setAssignee] = useState('');
@@ -491,13 +538,14 @@ function Board({ project, workspaceId, role }: { project: Project; workspaceId: 
         <button aria-pressed={view === 'calendar'} onClick={() => setView('calendar')}><CalendarDays size={16} aria-hidden />Calendar</button>
         <button aria-pressed={view === 'timeline'} onClick={() => setView('timeline')}>Timeline</button>
         <button aria-pressed={view === 'analytics'} onClick={() => setView('analytics')}>Analytics</button>
+        <button aria-pressed={view === 'automations'} onClick={() => setView('automations')}>Automations</button>
       </div>
       <span className="live-status" data-live={live} role="status">{live === 'live' ? 'Live updates on' : live === 'offline' ? 'Live updates offline' : 'Connecting…'}</span>
       {live === 'offline' && <button className="secondary" onClick={() => { setError(''); refresh(); }}>Refresh board</button>}
     </div>
     {error && <p className="error" role="alert">{error}</p>}
     {loadError && <p className="error" role="alert">{loadError} <button className="text-button" onClick={refresh}>Retry</button></p>}
-    {tasks && view !== 'analytics' && <div className="task-filters" aria-label="Task filters" role="group">
+    {tasks && view !== 'analytics' && view !== 'automations' && <div className="task-filters" aria-label="Task filters" role="group">
       <label>Priority<select value={priority} onChange={(event) => setPriority(event.target.value)}><option value="">All priorities</option>{priorities.map((value) => <option key={value} value={value}>{capitalize(value)}</option>)}</select></label>
       <label>Label<select value={label} onChange={(event) => setLabel(event.target.value)}><option value="">All labels</option>{labels.map((value) => <option key={value}>{value}</option>)}</select></label>
       <label>Assignee<select value={assignee} onChange={(event) => setAssignee(event.target.value)}><option value="">All assignees</option>{assignees.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
@@ -509,32 +557,74 @@ function Board({ project, workspaceId, role }: { project: Project; workspaceId: 
     {tasks && view === 'list' && <div className="task-list"><h2 className="sr-only">All tasks</h2>{visible.length ? visible.map((task) => taskCard(task)) : <p className="muted">No matching tasks.</p>}</div>}
     {tasks && (view === 'calendar' || view === 'timeline') && <Schedule tasks={visible} kind={view} openTask={setOpenTaskId} />}
     {tasks && view === 'analytics' && <ProjectAnalytics tasks={tasks} />}
-    {view === 'analytics' && <CompletionAutomation path={`${path}/projects/${project.id}/automation`} canEdit={role === 'owner'} revision={revision} onRefresh={refresh} />}
+    {view === 'automations' && <ProjectAutomations path={`${path}/projects/${project.id}/automation/rules`} canEdit={role === 'owner'} revision={revision} onRefresh={refresh} />}
     {openTask && <TaskDetails key={openTask.id} task={openTask} taskKey={`${project.key}-${openTask.number}`}
       path={`${path}/tasks/${openTask.id}`} workspacePath={path} readOnly={readOnly} revision={revision}
       onRefresh={refresh} onClose={() => setOpenTaskId('')} />}
   </section>;
 }
 
-function CompletionAutomation({ path, canEdit, revision, onRefresh }: { path: string; canEdit: boolean; revision: number; onRefresh: () => void }) {
-  const [enabled, setEnabled] = useState<boolean>();
-  const [error, setError] = useState('');
+const automationRecipients = { assignees: 'Task assignees', owners: 'Workspace owners' };
+type AutomationRule = { status: Status; recipient: keyof typeof automationRecipients };
+
+function ProjectAutomations({ path, canEdit, revision, onRefresh }: { path: string; canEdit: boolean; revision: number; onRefresh: () => void }) {
+  const [rules, setRules] = useState<AutomationRule[]>();
+  const [loadError, setLoadError] = useState('');
+  const [removeError, setRemoveError] = useState('');
+  const [removing, setRemoving] = useState('');
+  const statusSelect = useRef<HTMLSelectElement>(null);
   useEffect(() => {
     const controller = new AbortController();
-    api<{ enabled: boolean }>(path, { signal: controller.signal }).then((rule) => {
-      if (!controller.signal.aborted) { setEnabled(rule.enabled); setError(''); }
-    }).catch((cause: unknown) => { if (!controller.signal.aborted) setError(message(cause)); });
+    api<AutomationRule[]>(path, { signal: controller.signal }).then((data) => {
+      if (!controller.signal.aborted) { setRules(data); setLoadError(''); }
+    }).catch((cause: unknown) => { if (!controller.signal.aborted) setLoadError(message(cause)); });
     return () => controller.abort();
   }, [path, revision]);
-  return <section className="automation-panel">
-    <h2>Completion notifications</h2>
-    <p className="muted">Notify assignees when a task moves to Done.</p>
-    {error && <p className="error" role="alert">{error}</p>}
-    {enabled !== undefined && (canEdit ? <ActionForm label={enabled ? 'Turn off rule' : 'Turn on rule'} onSubmit={async () => {
-      await send(path, { enabled: !enabled }, 'PUT');
-      setEnabled(!enabled);
+
+  async function removeRule(key: string) {
+    setRemoving(key);
+    setRemoveError('');
+    try {
+      await send(`${path}/${key}`, { enabled: false }, 'PUT');
+      statusSelect.current?.focus();
       onRefresh();
-    }} /> : <p role="status">{enabled ? 'Rule is on' : 'Rule is off'}</p>)}
+    } catch (cause) { setRemoveError(message(cause)); }
+    finally { setRemoving(''); }
+  }
+
+  return <section className="automation-panel" aria-labelledby="automation-title">
+    <h2 id="automation-title">Project automations</h2>
+    <p className="muted">Send an Inbox notification when a task moves into a status.</p>
+    {loadError && <p className="error" role="alert">{loadError} <button className="text-button" onClick={onRefresh}>Retry</button></p>}
+    {!rules && !loadError && <p className="muted" role="status">Loading rules…</p>}
+    {rules && <>
+      {rules.length ? <ul className="automation-rules" aria-label="Active rules">{rules.map(({ status, recipient }) => {
+        const key = `${status}/${recipient}`;
+        const statusLabel = statuses.find(({ id }) => id === status)?.label;
+        return <li key={key}>
+          <div><strong>Moves to {statusLabel}</strong><p className="hint">{automationRecipients[recipient]}</p></div>
+          {canEdit && <button className="secondary" aria-label={`Remove ${statusLabel} rule for ${automationRecipients[recipient]}`}
+            disabled={!!removing || !!loadError} onClick={() => void removeRule(key)}>{removing === key ? 'Removing…' : 'Remove'}</button>}
+        </li>;
+      })}</ul> : <p className="muted">No rules yet.</p>}
+      {removeError && <p className="error" role="alert">{removeError}</p>}
+      {canEdit && !loadError && <ActionForm label="Add rule" onSubmit={async (fields) => {
+        const status = fields.get('status');
+        const recipient = fields.get('recipient');
+        if (rules.some((rule) => rule.status === status && rule.recipient === recipient)) throw new Error('This rule is already active.');
+        await send(`${path}/${status}/${recipient}`, { enabled: true }, 'PUT');
+        onRefresh();
+      }}>
+        <div className="automation-fields">
+          <label>When a task moves to<select name="status" defaultValue="done" ref={statusSelect}>
+            {statuses.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+          </select></label>
+          <label>Notify<select name="recipient">
+            {Object.entries(automationRecipients).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select></label>
+        </div>
+      </ActionForm>}
+    </>}
   </section>;
 }
 

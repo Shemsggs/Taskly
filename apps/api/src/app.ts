@@ -21,11 +21,16 @@ const projectInput = z.object({ name, key: z.string().trim().regex(/^[a-z][a-z0-
 const taskInput = z.object({ title: z.string().trim().min(1).max(200), description: z.string().trim().max(5_000).default('') });
 const version = z.number().int().positive().max(2_147_483_646);
 const taskEdit = taskInput.required().extend({ version });
+const taskStatus = z.enum(['todo', 'in_progress', 'done']);
 const taskMove = z.object({
-  status: z.enum(['todo', 'in_progress', 'done']),
+  status: taskStatus,
   version,
   placement: z.object({ previousId: z.uuid().nullable(), nextId: z.uuid().nullable() }).optional(),
 });
+const automationRule = z.object({ status: taskStatus, recipient: z.enum(['assignees', 'owners']) });
+const automationEnabled = z.object({ enabled: z.boolean() });
+const completionRule = { status: 'done', recipient: 'assignees' } as const;
+const statusNotification = { todo: 'moved_to_todo', in_progress: 'moved_to_in_progress', done: 'completed' } as const;
 const commentInput = z.object({ body: z.string().trim().min(1).max(4000) });
 const taskPlanning = z.object({
   version,
@@ -389,28 +394,49 @@ export function createApp(db: Pool, origin: string, trustProxy: string | boolean
   });
 
   workspace.get('/projects/:projectId/automation', async (req, res) => {
-    const { rows: [rule] } = await db.query(
-      `SELECT EXISTS (SELECT 1 FROM completion_rules r WHERE r.project_id = p.id) AS enabled
-       FROM projects p WHERE p.workspace_id = $1 AND p.id = $2`, [res.locals.workspaceId, id(req.params.projectId)],
-    );
-    if (!rule) throw new HttpError(404, 'Project unavailable.');
-    res.json({ data: rule });
+    const { workspaceId } = res.locals;
+    const rules = await projectRules(workspaceId, id(req.params.projectId));
+    res.json({ data: { enabled: rules.some((rule) => rule.status === completionRule.status && rule.recipient === completionRule.recipient) } });
   });
 
-  workspace.put('/projects/:projectId/automation', async (req, res) => {
+  async function projectRules(workspaceId: string, projectId: string) {
+    const { rows: [project] } = await db.query<{ rules: z.infer<typeof automationRule>[] }>(
+      `SELECT COALESCE((
+         SELECT json_agg(json_build_object('status', status, 'recipient', recipient) ORDER BY status, recipient)
+         FROM automation_rules WHERE workspace_id = p.workspace_id AND project_id = p.id
+       ), '[]'::json) AS rules FROM projects p WHERE p.workspace_id = $1 AND p.id = $2`, [workspaceId, projectId],
+    );
+    if (!project) throw new HttpError(404, 'Project unavailable.');
+    return project.rules;
+  }
+
+  async function saveAutomation(req: Request<{ projectId: string }>, res: Response, parseRule: () => z.infer<typeof automationRule>) {
     const { workspaceId, membership } = res.locals;
     if (membership.role !== 'owner') throw new HttpError(403, 'Only owners can change project automation.');
     const projectId = id(req.params.projectId);
-    const { enabled } = z.object({ enabled: z.boolean() }).parse(req.body);
+    const { status, recipient } = parseRule();
+    const { enabled } = automationEnabled.parse(req.body);
     await transaction(db, async (client) => {
       const project = await client.query('SELECT 1 FROM projects WHERE workspace_id = $1 AND id = $2 FOR UPDATE', [workspaceId, projectId]);
       if (!project.rowCount) throw new HttpError(404, 'Project unavailable.');
-      if (enabled) await client.query('INSERT INTO completion_rules VALUES ($2, $1) ON CONFLICT DO NOTHING', [workspaceId, projectId]);
-      else await client.query('DELETE FROM completion_rules WHERE workspace_id = $1 AND project_id = $2', [workspaceId, projectId]);
+      const key = [workspaceId, projectId, status, recipient];
+      if (enabled) await client.query(
+        'INSERT INTO automation_rules (workspace_id, project_id, status, recipient) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING', key,
+      );
+      else await client.query('DELETE FROM automation_rules WHERE workspace_id = $1 AND project_id = $2 AND status = $3 AND recipient = $4', key);
     });
     res.sendStatus(204);
     publish?.(workspaceId, projectId);
+  }
+
+  workspace.put('/projects/:projectId/automation', (req, res) => saveAutomation(req, res, () => completionRule));
+
+  workspace.get('/projects/:projectId/automation/rules', async (req, res) => {
+    res.json({ data: await projectRules(res.locals.workspaceId, id(req.params.projectId)) });
   });
+
+  workspace.put('/projects/:projectId/automation/rules/:status/:recipient', (req, res) =>
+    saveAutomation(req, res, () => automationRule.parse(req.params)));
   workspace.get('/projects/:projectId/tasks', async (req, res) => {
     const projectId = id(req.params.projectId);
     const { workspaceId } = res.locals;
@@ -568,11 +594,17 @@ export function createApp(db: Pool, origin: string, trustProxy: string | boolean
         [workspaceId, taskId, input.status, position],
       );
       await recordActivity(client, workspaceId, taskId, res.locals.user.id, 'moved');
-      if (current.status !== 'done' && input.status === 'done') await client.query(
+      if (current.status !== input.status) await client.query(
         `INSERT INTO notifications (workspace_id, task_id, user_id, kind)
-         SELECT a.workspace_id, a.task_id, a.user_id, 'completed' FROM task_assignees a
-         JOIN completion_rules r ON r.workspace_id = a.workspace_id AND r.project_id = $3
-         WHERE a.workspace_id = $1 AND a.task_id = $2`, [workspaceId, taskId, project.id],
+         SELECT $1, $2, recipients.user_id, $5 FROM (
+           SELECT a.user_id FROM task_assignees a
+           JOIN automation_rules r ON r.workspace_id = a.workspace_id AND r.recipient = 'assignees'
+           WHERE a.workspace_id = $1 AND a.task_id = $2 AND r.project_id = $3 AND r.status = $4
+           UNION
+           SELECT m.user_id FROM workspace_members m
+           JOIN automation_rules r ON r.workspace_id = m.workspace_id AND r.recipient = 'owners'
+           WHERE m.workspace_id = $1 AND m.role = 'owner' AND r.project_id = $3 AND r.status = $4
+         ) recipients`, [workspaceId, taskId, project.id, input.status, statusNotification[input.status]],
       );
       return moved;
     });
