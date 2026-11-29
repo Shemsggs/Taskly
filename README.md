@@ -13,7 +13,7 @@ Taskly is a project board for personal and team workspaces. It uses a Next.js cl
 
 ## Portfolio demo
 
-Run `pnpm install --frozen-lockfile` and `pnpm --filter @taskly/web dev`, then open [Try Demo](http://localhost:3000/demo). Select **Preview login** to see the Graphite sign-in screen with sample fields, or move a card to **In progress** on the board to get a sample Inbox notification. Select the **PR** profile avatar, then **Settings**, to view the sample profile or toggle Inbox notifications. Changes stay in the browser. **Reset demo** restores the board, clears the Inbox, and turns notifications back on.
+Run `pnpm install --frozen-lockfile` and `pnpm --filter @taskly/web dev`, then open [Try Demo](http://localhost:3000/demo). Select **Preview login** to see the Graphite sign-in screen with sample fields, or move a card to **In progress** on the board to get a sample Inbox notification. Select the **PR** profile avatar, then **Settings**, to open the settings panel. Use **Profile** to view the sample account, **Notifications** to toggle Inbox notifications, or **Demo data** to reset the board and Inbox. Changes stay in the browser.
 
 For Vercel, import the repository on the Hobby plan, choose `apps/web` as the **Root Directory**, and select the **Next.js** framework preset. The Vercel build shows the portfolio demo at `/`. If system environment variables are disabled, set `TASKLY_PORTFOLIO=1` in the project settings. The portfolio needs no API, database, or email environment variables. [Vercel project settings](https://vercel.com/docs/project-configuration/project-settings)
 

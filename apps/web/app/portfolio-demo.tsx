@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowUpRight, Bell, Check, RotateCcw, Settings, X } from 'lucide-react';
+import { ArrowUpRight, Bell, Check, RotateCcw, Settings, UserRound, X } from 'lucide-react';
 import { Brand } from './brand';
 import { Kanban, statuses, type Placement, type Status } from './kanban';
 
@@ -17,6 +17,11 @@ const storageKey = 'taskly-portfolio-v1';
 type DemoCard = { id: string; status: Status };
 type DemoState = { cards: DemoCard[]; inbox: string[]; inboxEnabled: boolean };
 const initialDemo: DemoState = { cards: samples.map(({ id, status }) => ({ id, status })), inbox: [], inboxEnabled: true };
+const settingsSections = [
+  { id: 'profile', label: 'Profile', icon: UserRound },
+  { id: 'notifications', label: 'Notifications', icon: Bell },
+  { id: 'data', label: 'Demo data', icon: RotateCcw },
+] as const;
 
 function readDemo(): DemoState {
   try {
@@ -33,12 +38,12 @@ export function PortfolioDemo() {
   const [saved, setSaved] = useState<DemoState | null>(null);
   const [storageError, setStorageError] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<typeof settingsSections[number]['id']>('profile');
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetMessage, setResetMessage] = useState('');
   const resetButton = useRef<HTMLButtonElement>(null);
   const profileToggle = useRef<HTMLButtonElement>(null);
-  const settingsHeading = useRef<HTMLHeadingElement>(null);
+  const settingsDialog = useRef<HTMLDialogElement>(null);
   const demo = saved ?? initialDemo;
   const tasks = demo.cards.map(({ id, status }) => ({ ...sampleById.get(id)!, status }));
   const completed = tasks.filter(({ status }) => status === 'done').length;
@@ -52,12 +57,7 @@ export function PortfolioDemo() {
     }
     catch { setStorageError(true); }
   }, [saved]);
-  useEffect(() => {
-    if (settingsOpen) settingsHeading.current?.focus();
-  }, [settingsOpen]);
-
   function closeSettings() {
-    setSettingsOpen(false);
     setConfirmReset(false);
     setResetMessage('');
     profileToggle.current?.focus();
@@ -116,10 +116,10 @@ export function PortfolioDemo() {
         </button>
         <div id="demo-profile-menu" className="demo-profile-menu" hidden={!profileOpen}>
           <p><strong>Portfolio reviewer</strong></p>
-          <button className="secondary" aria-controls="demo-settings" onClick={() => {
+          <button className="secondary" aria-haspopup="dialog" aria-controls="demo-settings" onClick={() => {
+            setSettingsSection('profile');
+            settingsDialog.current?.showModal();
             setProfileOpen(false);
-            if (settingsOpen) settingsHeading.current?.focus();
-            else setSettingsOpen(true);
           }}><Settings size={16} aria-hidden />Settings</button>
         </div>
       </div>
@@ -127,46 +127,70 @@ export function PortfolioDemo() {
     <main className="demo-content" id="demo-content" tabIndex={-1}>
       <h1>Taskly portfolio demo</h1>
       <p className="muted">{storageError ? 'Demo changes will reset when you reload.' : 'Try a sample board. Changes stay in this browser.'}</p>
-      <section className="demo-settings" id="demo-settings" aria-labelledby="demo-settings-title" hidden={!settingsOpen}>
-        <div className="demo-settings-heading">
-          <h2 id="demo-settings-title" ref={settingsHeading} tabIndex={-1}>Demo settings</h2>
-          <button className="icon-button" type="button" aria-label="Close settings" onClick={closeSettings}><X size={19} aria-hidden /></button>
-        </div>
-        <div className="demo-setting">
-          <div><h3>Sample profile</h3><p className="hint">Portfolio reviewer · reviewer@example.test</p></div>
-        </div>
-        <div className="demo-setting">
-          <div><h3><label htmlFor="demo-inbox-enabled">Inbox notifications</label></h3>
-            <p className="hint" id="demo-inbox-description">Notify when a task moves to In progress.</p></div>
-          <input type="checkbox" role="switch" id="demo-inbox-enabled" aria-describedby="demo-inbox-description"
-            checked={demo.inboxEnabled} onChange={(event) => {
-              const inboxEnabled = event.currentTarget.checked;
-              setSaved((current) => ({ ...(current ?? initialDemo), inboxEnabled }));
-              setResetMessage('');
-            }} />
-        </div>
-        <div className="demo-setting">
-          <div><h3>Demo data</h3>
-            <p className="hint" id="demo-reset-description">Restore the sample board, clear the Inbox, and turn notifications back on.</p></div>
-          <div className="toolbar-actions">
-            <button ref={resetButton} className="secondary" aria-describedby="demo-reset-description" onClick={() => {
-              if (!confirmReset) {
-                setResetMessage('');
-                setConfirmReset(true);
-                return;
-              }
-              setSaved(initialDemo);
-              setConfirmReset(false);
-              setResetMessage('Demo reset.');
-            }}><RotateCcw size={16} aria-hidden />{confirmReset ? 'Confirm reset' : 'Reset demo'}</button>
-            {confirmReset && <button className="text-button" onClick={() => {
-              setConfirmReset(false);
-              resetButton.current?.focus();
-            }}>Cancel</button>}
+      <dialog ref={settingsDialog} className="demo-settings" id="demo-settings" aria-labelledby="demo-settings-title"
+        onClose={closeSettings} onClick={(event) => {
+          if (event.target === event.currentTarget) event.currentTarget.close();
+        }}>
+        <div className="demo-settings-shell">
+          <header className="demo-settings-heading">
+            <h2 id="demo-settings-title">Settings</h2>
+            <button className="icon-button" type="button" aria-label="Close settings" onClick={() => settingsDialog.current?.close()}><X size={19} aria-hidden /></button>
+          </header>
+          <div className="demo-settings-layout">
+            <div className="demo-settings-nav" role="group" aria-label="Settings sections">
+              {settingsSections.map(({ id, label, icon: Icon }) => <button key={id} className="secondary"
+                aria-pressed={settingsSection === id} onClick={() => {
+                  setSettingsSection(id);
+                  setConfirmReset(false);
+                }}><Icon size={16} aria-hidden />{label}</button>)}
+            </div>
+            <section className="demo-settings-pane" hidden={settingsSection !== 'profile'}>
+              <h3>Sample profile</h3>
+              <div className="demo-settings-avatar"><span className="avatar" aria-hidden>PR</span></div>
+              <dl className="demo-settings-account">
+                <div><dt>Name</dt><dd>Portfolio reviewer</dd></div>
+                <div><dt>Email</dt><dd>reviewer@example.test</dd></div>
+              </dl>
+            </section>
+            <section className="demo-settings-pane" hidden={settingsSection !== 'notifications'}>
+              <h3>Notifications</h3>
+              <div className="demo-setting">
+                <div><label htmlFor="demo-inbox-enabled">Inbox notifications</label>
+                  <p className="hint" id="demo-inbox-description">Notify when a task moves to In progress.</p></div>
+                <input type="checkbox" role="switch" id="demo-inbox-enabled" aria-describedby="demo-inbox-description"
+                  checked={demo.inboxEnabled} onChange={(event) => {
+                    const inboxEnabled = event.currentTarget.checked;
+                    setSaved((current) => ({ ...(current ?? initialDemo), inboxEnabled }));
+                    setResetMessage('');
+                  }} />
+              </div>
+            </section>
+            <section className="demo-settings-pane" hidden={settingsSection !== 'data'}>
+              <h3>Demo data</h3>
+              <div className="demo-setting">
+                <p className="hint" id="demo-reset-description">Restore the sample board, clear the Inbox, and turn notifications back on.</p>
+                <div className="toolbar-actions">
+                  <button ref={resetButton} className="secondary" aria-describedby="demo-reset-description" onClick={() => {
+                    if (!confirmReset) {
+                      setResetMessage('');
+                      setConfirmReset(true);
+                      return;
+                    }
+                    setSaved(initialDemo);
+                    setConfirmReset(false);
+                    setResetMessage('Demo reset.');
+                  }}><RotateCcw size={16} aria-hidden />{confirmReset ? 'Confirm reset' : 'Reset demo'}</button>
+                  {confirmReset && <button className="text-button" onClick={() => {
+                    setConfirmReset(false);
+                    resetButton.current?.focus();
+                  }}>Cancel</button>}
+                </div>
+              </div>
+              <p className="hint demo-reset-message" role="status">{resetMessage}</p>
+            </section>
           </div>
         </div>
-        <p className="hint demo-reset-message" role="status">{resetMessage}</p>
-      </section>
+      </dialog>
       <section aria-labelledby="demo-project">
         <header className="project-title demo-project">
           <div><h2 id="demo-project">Website launch</h2><p className="progress"><Check size={15} aria-hidden />{completed} of {tasks.length} complete</p></div>
