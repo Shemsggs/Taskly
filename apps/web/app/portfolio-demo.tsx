@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
-import { ArrowUpRight, Bell, Check, RotateCcw } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ArrowUpRight, Bell, Check, RotateCcw, Settings } from 'lucide-react';
 import { Brand } from './brand';
 import { Kanban, statuses, type Placement, type Status } from './kanban';
 
@@ -15,8 +15,8 @@ const samples = [
 const sampleById = new Map<string, typeof samples[number]>(samples.map((sample) => [sample.id, sample]));
 const storageKey = 'taskly-portfolio-v1';
 type DemoCard = { id: string; status: Status };
-type DemoState = { cards: DemoCard[]; inbox: string[] };
-const initialDemo: DemoState = { cards: samples.map(({ id, status }) => ({ id, status })), inbox: [] };
+type DemoState = { cards: DemoCard[]; inbox: string[]; inboxEnabled: boolean };
+const initialDemo: DemoState = { cards: samples.map(({ id, status }) => ({ id, status })), inbox: [], inboxEnabled: true };
 
 function readDemo(): DemoState {
   try {
@@ -25,13 +25,17 @@ function readDemo(): DemoState {
     const { cards, inbox } = saved;
     if (cards.length !== samples.length || new Set(cards.map((card) => card?.id)).size !== samples.length) return initialDemo;
     if (cards.some((card) => !card || !sampleById.has(card.id) || !statuses.some(({ id }) => id === card.status))) return initialDemo;
-    return { cards, inbox: inbox.filter((id) => sampleById.has(id)).slice(0, 10) };
+    return { cards, inbox: inbox.filter((id) => sampleById.has(id)).slice(0, 10), inboxEnabled: saved.inboxEnabled !== false };
   } catch { return initialDemo; }
 }
 
 export function PortfolioDemo() {
   const [saved, setSaved] = useState<DemoState | null>(null);
   const [storageError, setStorageError] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [resetMessage, setResetMessage] = useState('');
+  const resetButton = useRef<HTMLButtonElement>(null);
   const demo = saved ?? initialDemo;
   const tasks = demo.cards.map(({ id, status }) => ({ ...sampleById.get(id)!, status }));
   const completed = tasks.filter(({ status }) => status === 'done').length;
@@ -39,21 +43,26 @@ export function PortfolioDemo() {
   useEffect(() => { setSaved(readDemo()); }, []);
   useEffect(() => {
     if (!saved) return;
-    try { localStorage.setItem(storageKey, JSON.stringify(saved)); }
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(saved));
+      setStorageError(false);
+    }
     catch { setStorageError(true); }
   }, [saved]);
 
   function moveTask(taskId: string, status: Status, placement?: Placement) {
     setSaved((current) => {
-      const { cards, inbox } = current ?? initialDemo;
-      const previous = cards.find(({ id }) => id === taskId);
+      const state = current ?? initialDemo;
+      const previous = state.cards.find(({ id }) => id === taskId);
       if (!previous || (!placement && previous.status === status)) return current;
-      const remaining = cards.filter(({ id }) => id !== taskId);
+      const remaining = state.cards.filter(({ id }) => id !== taskId);
       const next = remaining.findIndex(({ id }) => id === placement?.nextId);
       remaining.splice(next < 0 ? remaining.length : next, 0, { id: taskId, status });
+      const notify = state.inboxEnabled && status === 'in_progress' && previous.status !== status;
       return {
+        ...state,
         cards: remaining,
-        inbox: status === 'in_progress' && previous.status !== status ? [taskId, ...inbox].slice(0, 10) : inbox,
+        inbox: notify ? [taskId, ...state.inbox].slice(0, 10) : state.inbox,
       };
     });
   }
@@ -89,15 +98,56 @@ export function PortfolioDemo() {
           <div><h2 id="demo-project">Website launch</h2><p className="progress"><Check size={15} aria-hidden />{completed} of {tasks.length} complete</p></div>
           <div className="toolbar-actions">
             <a className="secondary demo-inbox-link" href="#demo-inbox"><Bell size={16} aria-hidden />Inbox</a>
-            <button className="secondary" onClick={() => setSaved(initialDemo)}><RotateCcw size={16} aria-hidden />Reset demo</button>
+            <button className="secondary" aria-expanded={settingsOpen} aria-controls="demo-settings" onClick={() => {
+              setSettingsOpen(!settingsOpen);
+              setConfirmReset(false);
+              setResetMessage('');
+            }}><Settings size={16} aria-hidden />Settings</button>
           </div>
         </header>
+        <section className="demo-settings" id="demo-settings" aria-labelledby="demo-settings-title" hidden={!settingsOpen}>
+          <h2 id="demo-settings-title">Demo settings</h2>
+          <div className="demo-setting">
+            <div><h3>Sample profile</h3><p className="hint">Portfolio reviewer · reviewer@example.test</p></div>
+          </div>
+          <div className="demo-setting">
+            <div><h3><label htmlFor="demo-inbox-enabled">Inbox notifications</label></h3>
+              <p className="hint" id="demo-inbox-description">Notify when a task moves to In progress.</p></div>
+            <input type="checkbox" role="switch" id="demo-inbox-enabled" aria-describedby="demo-inbox-description"
+              checked={demo.inboxEnabled} onChange={(event) => {
+                const inboxEnabled = event.currentTarget.checked;
+                setSaved((current) => ({ ...(current ?? initialDemo), inboxEnabled }));
+                setResetMessage('');
+              }} />
+          </div>
+          <div className="demo-setting">
+            <div><h3>Demo data</h3>
+              <p className="hint" id="demo-reset-description">Restore the sample board, clear the Inbox, and turn notifications back on.</p></div>
+            <div className="toolbar-actions">
+              <button ref={resetButton} className="secondary" aria-describedby="demo-reset-description" onClick={() => {
+                if (!confirmReset) {
+                  setResetMessage('');
+                  setConfirmReset(true);
+                  return;
+                }
+                setSaved(initialDemo);
+                setConfirmReset(false);
+                setResetMessage('Demo reset.');
+              }}><RotateCcw size={16} aria-hidden />{confirmReset ? 'Confirm reset' : 'Reset demo'}</button>
+              {confirmReset && <button className="text-button" onClick={() => {
+                setConfirmReset(false);
+                resetButton.current?.focus();
+              }}>Cancel</button>}
+            </div>
+          </div>
+          <p className="hint demo-reset-message" role="status">{resetMessage}</p>
+        </section>
         <div className="demo-workspace">
           <Kanban tasks={tasks} readOnly={false} saving={false} renderTask={renderCard}
             onMove={(task, status, placement) => moveTask(task.id, status, placement)} />
           <section className="demo-inbox" id="demo-inbox" aria-labelledby="demo-inbox-title" tabIndex={-1}>
             <h2 id="demo-inbox-title"><Bell size={17} aria-hidden />Inbox</h2>
-            <p className="muted">Move a task to <strong>In progress</strong> to see a demo notification.</p>
+            <p className="muted">{demo.inboxEnabled ? <>Move a task to <strong>In progress</strong> to see a demo notification.</> : 'Inbox notifications are off. Turn them on in Settings.'}</p>
             <div aria-live="polite">
               {demo.inbox.length ? <ol className="demo-notices">{demo.inbox.map((id, index) => <li key={`${id}-${index}`}>
                 <p className="hint">Moved to In progress</p><strong>{sampleById.get(id)?.title}</strong>
