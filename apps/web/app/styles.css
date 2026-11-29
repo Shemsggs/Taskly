@@ -307,18 +307,36 @@ input::file-selector-button {
 .automation-rules li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; padding: .65rem 0; border-bottom: 1px solid var(--border); }
 
 .demo-page { min-height: 100svh; background: linear-gradient(165deg, #1c1c20, var(--canvas) 28rem); }
+.demo-header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
 .demo-header .toolbar-actions { justify-content: flex-end; gap: 0 .75rem; }
 .demo-header .account-link { gap: .35rem; text-decoration: none; }
 .demo-header .account-link:hover { text-decoration: underline; }
+.demo-profile { position: relative; }
+.demo-profile .avatar { font-size: .7rem; }
+.demo-profile > button[aria-expanded='true'] { background: var(--recess); }
+.demo-profile-menu {
+  position: absolute; z-index: 3; inset-block-start: calc(100% + .4rem); inset-inline-end: 0;
+  width: min(13rem, calc(100vw - 2rem)); padding: .75rem; border: 1px solid var(--border);
+  border-radius: .85rem; background: var(--panel-gradient);
+}
+.demo-profile-menu p { padding: .15rem .4rem .6rem; font-size: .875rem; }
+.demo-profile-menu button { width: 100%; justify-content: flex-start; }
+@media (max-width: 420px) {
+  .demo-header { position: relative; grid-template-columns: minmax(0, 1fr) auto; gap: 0 .75rem; }
+  .demo-header .toolbar-actions { grid-area: 2 / 1 / 3 / -1; justify-content: flex-start; }
+  .demo-profile { position: static; grid-area: 1 / 2; }
+  .demo-profile-menu { inset-inline-end: .9rem; }
+}
 .demo-content { max-width: 88rem; margin-inline: auto; padding: 2rem clamp(1rem, 4vw, 3rem) 3rem; }
 .demo-content > p { margin-top: .45rem; }
 .demo-project { margin-bottom: 1rem; }
 .demo-project h2 { font-size: 1.45rem; letter-spacing: -.025em; }
 .demo-settings {
-  max-width: 42rem; margin-bottom: 1rem; padding: 1rem clamp(1rem, 3vw, 1.5rem);
+  max-width: 42rem; margin-top: 1rem; padding: .65rem clamp(1rem, 3vw, 1.5rem) 1rem;
   border: 1px solid var(--border); border-radius: .85rem; background: var(--panel-gradient);
 }
-.demo-settings > h2 { font-size: 1.125rem; }
+.demo-settings-heading { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.demo-settings-heading h2 { font-size: 1.125rem; }
 .demo-setting {
   display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
   gap: .5rem 1.5rem; padding-block: .75rem; border-bottom: 1px solid var(--border);
