@@ -55,7 +55,7 @@ For an existing checkout, run `pnpm db:migrate` before starting the updated app.
 - Live updates use Socket.IO over same-origin HTTP long-polling through the Next.js rewrite. The API sends a project invalidation after a committed change. The browser refreshes the board and open discussion on receipt and after reconnect. Use a single API instance for this milestone.
 - Use **Edit planning** in task details to assign workspace members and set priority, labels, and dates. **My Tasks** shows assigned work across projects in the selected workspace. The calendar uses due dates, or start dates for tasks without a deadline. The timeline shows start-to-due spans. Clear board filters before dragging so drops use the full column order.
 - Workspace search matches task IDs, titles, descriptions, project names, and labels. Activity records task mutations. In **Automations**, workspace owners can notify task assignees or workspace owners in the Inbox when a task enters a board status. Existing completion rules appear as Done rules for assignees.
-- Local attachments support PDF, PNG, and JPEG up to 5 MB per file and 10 per task. PostgreSQL stores the files and the API authorizes downloads by workspace. Production disables uploads and downloads pending private object storage and scanning.
+- Attachments support PDF, PNG, and JPEG up to 5 MB per file and 10 per task. The API authorizes downloads by workspace. Local development stores files in PostgreSQL by default.
 
 ## Prepare a public demo
 
@@ -64,4 +64,12 @@ For an existing checkout, run `pnpm db:migrate` before starting the updated app.
 3. Set `TASKLY_API_URL` to the private API origin before running `pnpm --filter @taskly/web build`. If an HTTPS proxy runs on the same host, start the web service with `pnpm --filter @taskly/web start`. If the hosting platform needs a network listener, use `pnpm --filter @taskly/web exec next start --hostname 0.0.0.0`. Route browser requests through Next.js so sessions and live updates share the frontend origin.
 4. Confirm the API returns HTTP `204` from `/health/ready`. Open the hosted app in two browser profiles and confirm registration email delivery, password recovery, invitation acceptance, task changes, and live reconnect. In a verified demo account, use **Add sample project** in an empty workspace to check that visitors can create sample data and explore the board and calendar.
 
-The current demo setup targets a single API instance. The public demo needs a verified Resend sending domain. Cloud attachments can be released separately once a private bucket and file scanner are available.
+The current demo setup targets a single API instance. The public demo needs a verified Resend sending domain.
+
+## Enable cloud attachments
+
+Run `pnpm db:migrate`, then set the attachment variables from `.env.example` on the API. Use a private S3-compatible bucket with HTTPS in production. For a Railway bucket, use its endpoint, bucket name, region, and access keys. Set path-style addressing only if the bucket requires it.
+
+Point `ATTACHMENT_CLAMD_HOST` at a ClamAV daemon on a trusted private network. Keep its signatures current and set `StreamMaxLength` to at least 5 MB. Use `AlertExceedsMax yes` and `AlertEncrypted yes` so scans that hit limits or encounter encrypted content are rejected. The API scans each upload before writing it to the bucket and rejects uploads when the scanner is unavailable. Downloads go through the existing workspace authorization check. [ClamAV settings](https://github.com/Cisco-Talos/clamav/blob/main/docs/man/clamd.conf.5.in)
+
+Production attachments stay disabled until cloud settings are configured. Existing PostgreSQL files remain available in local mode. Cloud mode lists files uploaded through the scanner and leaves existing local files in PostgreSQL.

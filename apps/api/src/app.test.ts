@@ -304,6 +304,59 @@ test('workspace permissions and live task collaboration', { timeout: 30_000 }, a
   assert.match(authorizedFile.headers.get('content-disposition') ?? '', /attachment/);
   assert.deepEqual(Buffer.from(await authorizedFile.arrayBuffer()), bytes);
 
+  const objects = new Map<string, Buffer>();
+  let scanResult: 'clean' | 'infected' | 'offline' = 'infected';
+  let storageOffline = false;
+  const cloud = createTasklyServer(db, origin, false, undefined, {
+    async scan() {
+      if (scanResult === 'offline') throw new Error('Scanner unavailable');
+      return scanResult === 'clean';
+    },
+    async put(key, file) {
+      objects.set(key, file);
+      if (storageOffline) throw new Error('Storage connection dropped');
+    },
+    async get(key) { return objects.get(key)!; },
+    async remove(key) { objects.delete(key); },
+  }).listen(0, '127.0.0.1');
+  t.after(() => new Promise<void>((resolve, reject) => {
+    cloud.close((error) => error ? reject(error) : resolve());
+    cloud.closeAllConnections();
+  }));
+  await once(cloud, 'listening');
+  const cloudAddress = cloud.address();
+  assert.ok(cloudAddress && typeof cloudAddress !== 'string');
+  const cloudEndpoint = `http://127.0.0.1:${cloudAddress.port}/api/v1${taskPath}/attachments`;
+  const cloudUpload = () => fetch(`${cloudEndpoint}?name=cloud.png`, {
+    method: 'POST', headers: { origin, cookie: member.cookie, 'content-type': 'application/octet-stream' }, body: bytes,
+  });
+  assert.equal((await cloudUpload()).status, 422);
+  scanResult = 'offline';
+  assert.equal((await cloudUpload()).status, 503);
+  assert.equal(objects.size, 0);
+  scanResult = 'clean';
+  storageOffline = true;
+  assert.equal((await cloudUpload()).status, 503);
+  assert.equal(objects.size, 0);
+  const cloudList = async () => (await (await fetch(cloudEndpoint, { headers: { cookie: owner.cookie } })).json()).data;
+  assert.deepEqual(await cloudList(), { enabled: true, items: [] });
+  storageOffline = false;
+  const uploaded = await cloudUpload();
+  assert.equal(uploaded.status, 201);
+  const { data: cloudFile } = await uploaded.json();
+  assert.equal(cloudFile.size, bytes.length);
+  assert.equal((await cloudList()).items[0].id, cloudFile.id);
+  assert.deepEqual((await db.query('SELECT contents, stored_size FROM task_attachments WHERE id = $1', [cloudFile.id])).rows,
+    [{ contents: null, stored_size: bytes.length }]);
+  const cloudDownload = `${cloudEndpoint}/${cloudFile.id}/download`;
+  assert.equal((await fetch(cloudDownload, { headers: { cookie: outsider.cookie } })).status, 404);
+  const cloudResponse = await fetch(cloudDownload, { headers: { cookie: owner.cookie } });
+  assert.equal(cloudResponse.status, 200);
+  assert.deepEqual(Buffer.from(await cloudResponse.arrayBuffer()), bytes);
+  assert.equal((await fetch(`${cloudEndpoint}/${cloudFile.id.toUpperCase()}/download`, {
+    headers: { cookie: owner.cookie },
+  })).status, 200);
+
   const demo = await request(`${scope}/demo-project`, { ...owner, method: 'POST' });
   assert.equal(demo.status, 201);
   const { data: sample } = await demo.json();

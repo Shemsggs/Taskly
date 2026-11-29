@@ -5,13 +5,14 @@ import { z } from 'zod';
 import { createApp } from './app.ts';
 import { sessionHash } from './session.ts';
 import type { SendEmail } from './account-email.ts';
+import type { CloudAttachments } from './cloud-attachments.ts';
 
 const subscription = z.object({ workspaceId: z.uuid(), projectId: z.uuid().optional() });
 const projectRoom = (workspaceId: string, projectId: string) => `project:${workspaceId}:${projectId}`;
 const workspaceRoom = (workspaceId: string) => `workspace:${workspaceId}`;
 type ClientData = { session: string };
 
-export function createTasklyServer(db: Pool, origin: string, trustProxy: string | boolean = false, mail?: SendEmail) {
+export function createTasklyServer(db: Pool, origin: string, trustProxy: string | boolean = false, mail?: SendEmail, cloudFiles?: CloudAttachments) {
   const io = new Server<never, { 'project:changed': () => void }, never, ClientData>({
     path: '/api/v1/live',
     transports: ['polling'],
@@ -65,7 +66,7 @@ export function createTasklyServer(db: Pool, origin: string, trustProxy: string 
 
   const server = createServer(createApp(db, origin, trustProxy, (workspaceId, projectId) => {
     void publish(workspaceId, projectId).catch(() => console.error('Taskly live update delivery failed'));
-  }, mail));
+  }, mail, cloudFiles));
   io.attach(server, { addTrailingSlash: false });
   return server;
 }

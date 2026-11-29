@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { hash, verify } from '@node-rs/argon2';
 import express, { type ErrorRequestHandler, type Request, type Response } from 'express';
 import { rateLimit } from 'express-rate-limit';
@@ -8,6 +8,7 @@ import { schemaVersion, transaction } from './db.ts';
 import { digest, sessionHash, sessionName } from './session.ts';
 import { recordActivity } from './task-activity.ts';
 import { sendAccountLink, type SendEmail } from './account-email.ts';
+import type { CloudAttachments } from './cloud-attachments.ts';
 
 const sessionAge = 7 * 24 * 60 * 60 * 1_000;
 const token = () => randomBytes(32).toString('base64url');
@@ -64,7 +65,7 @@ function isDuplicate(error: unknown) {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === '23505';
 }
 
-export function createApp(db: Pool, origin: string, trustProxy: string | boolean = false, publish?: (workspaceId: string, projectId: string) => void, mail?: SendEmail) {
+export function createApp(db: Pool, origin: string, trustProxy: string | boolean = false, publish?: (workspaceId: string, projectId: string) => void, mail?: SendEmail, cloudFiles?: CloudAttachments) {
   const app = express();
   const api = express.Router();
   const cookie = { httpOnly: true, secure: origin.startsWith('https:'), sameSite: 'lax' as const, path: '/' };
@@ -648,21 +649,21 @@ export function createApp(db: Pool, origin: string, trustProxy: string | boolean
     publish?.(workspaceId, project_id);
   });
 
-  const localFiles = process.env.NODE_ENV !== 'production';
-  const attachmentFields = 'id, name, content_type, octet_length(contents) AS size, created_at';
+  const attachmentsEnabled = !!cloudFiles || process.env.NODE_ENV !== 'production';
+  const attachmentFields = 'id, name, content_type, COALESCE(stored_size, octet_length(contents)) AS size, created_at';
   workspace.get('/tasks/:taskId/attachments', async (req, res) => {
     const taskId = id(req.params.taskId);
     const { workspaceId } = res.locals;
     await scopedTask(workspaceId, taskId);
-    const { rows } = localFiles ? await db.query(
-      `SELECT ${attachmentFields} FROM task_attachments WHERE workspace_id = $1 AND task_id = $2 ORDER BY created_at, id`,
-      [workspaceId, taskId],
+    const { rows } = attachmentsEnabled ? await db.query(
+      `SELECT ${attachmentFields} FROM task_attachments WHERE workspace_id = $1 AND task_id = $2
+       AND (contents IS NULL) = $3 ORDER BY created_at, id`, [workspaceId, taskId, !!cloudFiles],
     ) : { rows: [] };
-    res.json({ data: { enabled: localFiles, items: rows } });
+    res.json({ data: { enabled: attachmentsEnabled, items: rows } });
   });
 
   workspace.post('/tasks/:taskId/attachments', (req, res, next) => {
-    if (!localFiles) throw new HttpError(404, 'Attachments are unavailable.');
+    if (!attachmentsEnabled) throw new HttpError(404, 'Attachments are unavailable.');
     if (res.locals.membership.role === 'viewer') throw new HttpError(403, 'Viewers cannot upload attachments.');
     next();
   }, express.raw({ type: 'application/octet-stream', limit: '5mb', inflate: false }), async (req, res) => {
@@ -675,33 +676,60 @@ export function createApp(db: Pool, origin: string, trustProxy: string | boolean
       : bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' ? 'image/png'
       : bytes.subarray(0, 3).toString('hex') === 'ffd8ff' ? 'image/jpeg' : null;
     if (!fileType) throw new HttpError(422, 'Choose a PDF, PNG, or JPEG file.');
-    const { projectId, attachment } = await transaction(db, async (client) => {
+    if (cloudFiles) {
+      await scopedTask(workspaceId, taskId);
+      const clean = await cloudFiles.scan(bytes).catch(() => { throw new HttpError(503, 'File scanning is unavailable. Try again.'); });
+      if (!clean) throw new HttpError(422, 'The file did not pass the security scan.');
+    }
+
+    const attachmentId = randomUUID();
+    const objectKey = `attachments/${attachmentId}`;
+    let rollbackUpload = false;
+    const result = await transaction(db, async (client) => {
       const { rows: [task] } = await client.query<{ project_id: string }>(
         'SELECT project_id FROM tasks WHERE workspace_id = $1 AND id = $2 FOR UPDATE', [workspaceId, taskId],
       );
       if (!task) throw new HttpError(404, 'Task unavailable.');
       const count = await client.query<{ total: number }>('SELECT count(*)::int AS total FROM task_attachments WHERE task_id = $1', [taskId]);
       if (count.rows[0].total >= 10) throw new HttpError(422, 'A task can have up to 10 attachments.');
+      if (cloudFiles) {
+        rollbackUpload = true;
+        await cloudFiles.put(objectKey, bytes, fileType).catch(() => { throw new HttpError(503, 'Attachment storage is unavailable. Try again.'); });
+      }
       const { rows: [attachment] } = await client.query(
-        `INSERT INTO task_attachments (workspace_id, task_id, uploader_id, name, content_type, contents)
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${attachmentFields}`,
-        [workspaceId, taskId, user.id, filename, fileType, bytes],
+        `INSERT INTO task_attachments (id, workspace_id, task_id, uploader_id, name, content_type, contents, stored_size)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING ${attachmentFields}`,
+        [attachmentId, workspaceId, taskId, user.id, filename, fileType, cloudFiles ? null : bytes, cloudFiles ? bytes.length : null],
       );
       await recordActivity(client, workspaceId, taskId, user.id, 'attached');
+      // A failed COMMIT can leave its outcome unknown. Only clean up objects when the transaction body failed.
+      rollbackUpload = false;
       return { projectId: task.project_id, attachment };
+    }).catch(async (error: unknown) => {
+      if (rollbackUpload && cloudFiles) {
+        await cloudFiles.remove(objectKey).catch(() => console.error('Attachment object cleanup failed', objectKey));
+      }
+      throw error;
     });
-    res.status(201).json({ data: attachment });
-    publish?.(workspaceId, projectId);
+    res.status(201).json({ data: result.attachment });
+    publish?.(workspaceId, result.projectId);
   });
 
   workspace.get('/tasks/:taskId/attachments/:attachmentId/download', async (req, res) => {
-    if (!localFiles) throw new HttpError(404, 'Attachments are unavailable.');
-    const { rows: [file] } = await db.query<{ name: string; contents: Buffer }>(
-      'SELECT name, contents FROM task_attachments WHERE workspace_id = $1 AND task_id = $2 AND id = $3',
-      [res.locals.workspaceId, id(req.params.taskId), id(req.params.attachmentId)],
+    if (!attachmentsEnabled) throw new HttpError(404, 'Attachments are unavailable.');
+    const { workspaceId } = res.locals;
+    const taskId = id(req.params.taskId);
+    const attachmentId = id(req.params.attachmentId);
+    const { rows: [file] } = await db.query<{ name: string; contents: Buffer | null; stored_size: number | null }>(
+      `SELECT name, contents, stored_size FROM task_attachments WHERE workspace_id = $1 AND task_id = $2 AND id = $3
+       AND (contents IS NULL) = $4`, [workspaceId, taskId, attachmentId, !!cloudFiles],
     );
     if (!file) throw new HttpError(404, 'Attachment unavailable.');
-    res.set('X-Content-Type-Options', 'nosniff').attachment(file.name).type('application/octet-stream').send(file.contents);
+    const bytes = cloudFiles && file.stored_size !== null
+      ? await cloudFiles.get(`attachments/${attachmentId.toLowerCase()}`, file.stored_size)
+        .catch(() => { throw new HttpError(503, 'Attachment storage is unavailable. Try again.'); })
+      : file.contents;
+    res.set('X-Content-Type-Options', 'nosniff').attachment(file.name).type('application/octet-stream').send(bytes);
   });
 
   api.use(() => { throw new HttpError(404, 'Endpoint unavailable.'); });
