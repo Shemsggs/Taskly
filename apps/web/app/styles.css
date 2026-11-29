@@ -306,6 +306,27 @@ input::file-selector-button {
 .automation-rules { list-style: none; margin: 0; padding: 0; }
 .automation-rules li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; padding: .65rem 0; border-bottom: 1px solid var(--border); }
 
+.demo-page { min-height: 100svh; background: linear-gradient(165deg, #1c1c20, var(--canvas) 28rem); }
+.demo-header .account-link { gap: .35rem; text-decoration: none; }
+.demo-header .account-link:hover { text-decoration: underline; }
+.demo-content { max-width: 88rem; margin-inline: auto; padding: 2rem clamp(1rem, 4vw, 3rem) 3rem; }
+.demo-content > p { margin-top: .45rem; }
+.demo-project { margin-bottom: 1rem; }
+.demo-project h2 { font-size: 1.45rem; letter-spacing: -.025em; }
+.demo-workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(14rem, 18rem); gap: 1rem; align-items: start; }
+.demo-inbox { padding: 1rem; border: 1px solid var(--border); border-radius: .85rem; background: var(--panel-gradient); }
+.demo-inbox h2 { display: flex; align-items: center; gap: .45rem; }
+.demo-inbox > p { margin-top: .6rem; font-size: .875rem; }
+.demo-inbox-empty { margin-top: 1rem; }
+.demo-notices { display: grid; gap: .55rem; margin: 1rem 0 0; padding: 0; list-style: none; }
+.demo-notices li { padding: .7rem .75rem; background: var(--recess); border-radius: .55rem; overflow-wrap: anywhere; }
+.demo-notices strong { font-size: .875rem; }
+.demo-inbox-link { display: none; color: var(--ink); text-decoration: none; }
+
+@media (max-width: 1080px) {
+  .demo-workspace { grid-template-columns: minmax(0, 1fr); }
+  .demo-inbox-link { display: inline-flex; }
+}
 @media (max-width: 900px) {
   .auth-layout { grid-template-columns: 1fr; }
   .auth-aside { display: none; }

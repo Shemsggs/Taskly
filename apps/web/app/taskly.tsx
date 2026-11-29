@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Bell, CalendarDays, Check, ChevronDown, Columns3, Eye, EyeOff, Folder, History, LayoutGrid, List, ListChecks, LogOut, Paperclip, Plus, Search, UserPlus, X } from 'lucide-react';
 import { io } from 'socket.io-client';
+import { Brand } from './brand';
 import { Kanban, statuses, type Placement, type Status } from './kanban';
 import { capitalize, displayDate, priorities, ProjectAnalytics, Schedule, TaskMetadata, type Person, type ProjectTask, type Task } from './task-views';
 
@@ -33,10 +34,6 @@ function send<T>(path: string, data?: object, method = 'POST') {
 }
 
 const message = (error: unknown) => error instanceof Error ? error.message : 'Something went wrong. Try again.';
-
-function Brand() {
-  return <div className="brand"><span className="brand-mark"><Columns3 size={19} aria-hidden /></span>Taskly</div>;
-}
 
 function ActionForm({ children, label, onSubmit }: {
   children?: ReactNode;
@@ -103,6 +100,7 @@ function Auth({ onSignIn, invitation }: { onSignIn: (user: User) => void; invita
           <span>{register ? 'Already have an account?' : 'New to Taskly?'}</span>
           <button type="button" className="text-button" onClick={() => { setShowPassword(false); setRegister(!register); }}>{register ? 'Sign in' : 'Create an account'}</button>
         </div>
+        {!invitation && <a className="account-link" href="/demo">Try demo</a>}
       </div>
     </div>
     <AuthPreview />

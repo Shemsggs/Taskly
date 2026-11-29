@@ -1,5 +1,7 @@
 import { Taskly } from './taskly';
+import { PortfolioDemo } from './portfolio-demo';
+import { portfolioMode } from '../portfolio-mode';
 
 export default function Home() {
-  return <Taskly />;
+  return portfolioMode ? <PortfolioDemo /> : <Taskly />;
 }
