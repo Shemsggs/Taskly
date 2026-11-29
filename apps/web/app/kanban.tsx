@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   closestCorners, DndContext, DragOverlay, KeyboardSensor, PointerSensor, pointerWithin,
   useDroppable, useSensor, useSensors, type CollisionDetection, type DragEndEvent, type Over,
@@ -16,6 +16,15 @@ export const statuses = [
 export type Status = typeof statuses[number]['id'];
 export type Placement = { previousId: string | null; nextId: string | null };
 type Card = { id: string; title: string; status: Status };
+
+export function ProjectProgress({ completed, total }: { completed: number; total: number }) {
+  const fraction = total ? completed / total : 0;
+  return <div className="project-progress">
+    <span>Progress</span>
+    <strong>{completed} of {total} complete</strong>
+    <div className="project-progress-track" aria-hidden><span style={{ transform: `scaleX(${fraction})` }} /></div>
+  </div>;
+}
 
 const collisionDetection: CollisionDetection = (args) => {
   if (!args.pointerCoordinates) return closestCorners(args);
@@ -36,10 +45,27 @@ export function Kanban<T extends Card>({ tasks, readOnly, saving, renderTask, on
   onMove: (task: T, status: Status, placement: Placement) => void;
 }) {
   const [drag, setDrag] = useState<{ task: T; snapshot: T[] }>();
+  const grid = useRef<HTMLDivElement>(null);
+  const lastStatuses = useRef(new Map<string, Status>());
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
+
+  useLayoutEffect(() => {
+    const previous = lastStatuses.current;
+    lastStatuses.current = new Map(tasks.map(({ id, status }) => [id, status]));
+    if (!previous.size || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const changed = new Set(tasks.filter(({ id, status }) => previous.has(id) && previous.get(id) !== status).map(({ id }) => id));
+    if (!changed.size) return;
+    grid.current?.querySelectorAll<HTMLElement>('[data-card-id]').forEach((card) => {
+      if (!card.dataset.cardId || !changed.has(card.dataset.cardId)) return;
+      card.firstElementChild?.animate([
+        { transform: 'translateY(-9px) scale(.985)', boxShadow: '0 0 0 1px var(--control-border)' },
+        { transform: 'translateY(0) scale(1)', boxShadow: '0 0 0 1px transparent' },
+      ], { duration: 370, easing: 'cubic-bezier(.16, 1, .3, 1)' });
+    });
+  }, [tasks]);
 
   function drop({ over }: DragEndEvent) {
     setDrag(undefined);
@@ -71,7 +97,7 @@ export function Kanban<T extends Card>({ tasks, readOnly, saving, renderTask, on
       const task = tasks.find((item) => item.id === active.id);
       if (task) setDrag({ task, snapshot: tasks });
     }} onDragCancel={() => setDrag(undefined)} onDragEnd={drop}>
-    <div className="board-grid">
+    <div className="board-grid" ref={grid}>
       {statuses.map(({ id, label }) => {
         const column = (drag?.snapshot ?? tasks).filter((task) => task.status === id);
         return <Column key={id} id={id} label={label} cards={column} disabled={readOnly || saving}>
@@ -104,7 +130,7 @@ function SortableCard({ task, readOnly, saving, children }: {
 }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging, isOver } =
     useSortable({ id: task.id, data: { title: task.title }, disabled: readOnly || saving });
-  return <div className="sortable-card" ref={setNodeRef} data-dragging={isDragging || undefined}
+  return <div className="sortable-card" ref={setNodeRef} data-card-id={task.id} data-dragging={isDragging || undefined}
     data-drop-over={(isOver && !isDragging) || undefined}
     style={{ transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined, transition }}>
     {children(readOnly ? undefined : <button type="button" className="drag-handle" ref={setActivatorNodeRef}

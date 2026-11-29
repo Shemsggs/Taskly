@@ -28,7 +28,7 @@ pnpm db:migrate
 pnpm dev
 ```
 
-Open [Taskly](http://localhost:3000) and create an account.
+Open [Taskly](http://localhost:3000) and create an account. Open your profile avatar and select **Settings** to change your display name or pause new Inbox notifications. These settings are saved to your account and apply across workspaces.
 
 The browser accesses the API through the Next.js `/api/v1` rewrite. The local defaults are `http://localhost:3000` for Next.js and `http://127.0.0.1:4000` for Express. If you change the API address, set `TASKLY_API_URL` for the Next.js process. `APP_ORIGIN` must match the browser origin.
 

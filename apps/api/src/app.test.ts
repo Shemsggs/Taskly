@@ -286,6 +286,33 @@ test('workspace permissions and live task collaboration', { timeout: 30_000 }, a
     const { data: received } = await (await request(`${scope}/notifications`, recipient)).json();
     assert.equal(received.filter((item: { kind: string }) => item.kind === 'moved_to_in_progress').length, 1);
   }
+
+  const updateAccount = (body: object) => request('/auth/me', { ...member, method: 'PATCH', body });
+  assert.equal((await request('/auth/me', { method: 'PATCH', body: { inboxEnabled: false } })).status, 401);
+  assert.equal((await updateAccount({ email: 'other@example.com' })).status, 422);
+  const savedAccount = await updateAccount({ name: '  Board reviewer ', inboxEnabled: false });
+  assert.equal(savedAccount.status, 200);
+  const { data: account } = await (await request('/auth/me', member)).json();
+  assert.equal(account.name, 'Board reviewer');
+  assert.equal(account.email, member.email);
+  assert.equal(account.inboxEnabled, false);
+  const { data: otherAccount } = await (await request('/auth/me', owner)).json();
+  assert.equal(otherAccount.inboxEnabled, true);
+
+  const muted = await request(tasks, { ...owner, method: 'POST', body: { title: 'Review preferences' } });
+  assert.equal(muted.status, 201);
+  const { data: mutedTask } = await muted.json();
+  const mutedPath = `${scope}/tasks/${mutedTask.id}`;
+  assert.equal((await request(`${mutedPath}/planning`, { ...owner, ...planning, body: {
+    ...planning.body, version: mutedTask.version, assignee_ids: [memberId],
+  } })).status, 204);
+  assert.equal((await request(`${mutedPath}/move`, { ...owner, method: 'PATCH', body: {
+    version: mutedTask.version + 1, status: 'in_progress',
+  } })).status, 200);
+  for (const [recipient, expected] of [[member, false], [owner, true]] as const) {
+    const { data: received } = await (await request(`${scope}/notifications`, recipient)).json();
+    assert.equal(received.some((item: { task_id: string }) => item.task_id === mutedTask.id), expected);
+  }
   assert.equal((await request(ownerRule, { ...owner, method: 'PUT', body: { enabled: false } })).status, 204);
   assert.deepEqual((await (await request(rules, member)).json()).data, [
     { status: 'done', recipient: 'assignees' }, { status: 'in_progress', recipient: 'assignees' },

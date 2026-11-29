@@ -1,17 +1,19 @@
 'use client';
 
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Bell, CalendarDays, Check, ChevronDown, Columns3, Eye, EyeOff, Folder, History, LayoutGrid, List, ListChecks, LogOut, Paperclip, Plus, Search, UserPlus, X } from 'lucide-react';
+import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Bell, CalendarDays, ChevronDown, Columns3, Eye, EyeOff, Folder, History, LayoutGrid, List, ListChecks, LogOut, Paperclip, Plus, Search, UserPlus, X } from 'lucide-react';
 import { io } from 'socket.io-client';
 import { AuthLayout } from './auth-layout';
+import { AccountSettings, type AccountPreferences } from './account-settings';
 import { Brand } from './brand';
-import { Kanban, statuses, type Placement, type Status } from './kanban';
+import { Kanban, ProjectProgress, statuses, type Placement, type Status } from './kanban';
 import { capitalize, displayDate, priorities, ProjectAnalytics, Schedule, TaskMetadata, type Person, type ProjectTask, type Task } from './task-views';
 
-type User = { id: string; name: string; email: string; verificationRequired: boolean };
+type User = AccountPreferences & { id: string; email: string; verificationRequired: boolean };
 type Workspace = { id: string; name: string; kind: 'personal' | 'team'; role: 'owner' | 'member' | 'viewer' };
 type Project = { id: string; name: string; key: string };
 type TaskComment = { id: string; body: string; author: string; created_at: string };
+const AccountName = createContext('');
 const notificationLabels = {
   assigned: 'Assigned to you', completed: 'Task completed',
   moved_to_todo: 'Moved to To do', moved_to_in_progress: 'Moved to In progress',
@@ -182,10 +184,15 @@ export function Taskly({ invitation = false }: { invitation?: boolean }) {
   if (user === null) return <Auth onSignIn={setUser} invitation={invitation} />;
   if (user.verificationRequired) return <VerifyAccount user={user} onSignOut={signOut} />;
   if (invitation) return <Invite user={user} onSignOut={signOut} />;
-  return <Dashboard user={user} onSignOut={signOut} />;
+  return <Dashboard user={user} onSignOut={signOut} onSaveAccount={async (changes) => {
+    const updated = await send<User>('/auth/me', changes, 'PATCH');
+    setUser((current) => current?.id === updated.id ? updated : current);
+  }} />;
 }
 
-function Dashboard({ user, onSignOut }: { user: User; onSignOut: () => Promise<void> }) {
+function Dashboard({ user, onSignOut, onSaveAccount }: {
+  user: User; onSignOut: () => Promise<void>; onSaveAccount: (changes: Partial<AccountPreferences>) => Promise<void>;
+}) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>();
   const [selected, setSelected] = useState('');
   const [creating, setCreating] = useState(false);
@@ -211,8 +218,10 @@ function Dashboard({ user, onSignOut }: { user: User; onSignOut: () => Promise<v
 
   return <div className="dashboard">
     <a className="skip" href="#workspace-content">Skip to workspace</a>
-    <header className="app-header"><Brand /><div className="account"><span className="avatar" aria-hidden>{user.name.slice(0, 1).toUpperCase()}</span>
-      <span className="account-name">{user.name}</span><button className="icon-button" aria-label="Sign out" title="Sign out" onClick={() => { onSignOut().catch((cause) => setError(message(cause))); }}><LogOut size={17} aria-hidden /></button></div></header>
+    <header className="app-header"><Brand /><div className="account">
+      <span className="account-name">{user.name}</span>
+      <AccountSettings name={user.name} email={user.email} inboxEnabled={user.inboxEnabled} onSave={onSaveAccount} />
+      <button className="icon-button" aria-label="Sign out" title="Sign out" onClick={() => { onSignOut().catch((cause) => setError(message(cause))); }}><LogOut size={17} aria-hidden /></button></div></header>
     <aside className="sidebar" aria-label="Workspaces">
       <div className="side-heading"><h2>Workspaces</h2><button className="icon-button" aria-label="New team workspace" title="New team workspace" aria-expanded={creating} disabled={!workspaces} onClick={() => setCreating(!creating)}><Plus size={17} aria-hidden /></button></div>
       {workspaces?.map((item) => <button className="workspace-button" key={item.id} aria-pressed={selected === item.id} onClick={() => selectWorkspace(item.id)}>
@@ -226,7 +235,8 @@ function Dashboard({ user, onSignOut }: { user: User; onSignOut: () => Promise<v
     </aside>
     <main id="workspace-content" className="workspace-content" tabIndex={-1}>
       {error && <p className="error" role="alert">{error}</p>}
-      {workspace ? <Projects key={workspace.id} workspace={workspace} /> : !error && <p role="status">{workspaces ? 'Choose or create a workspace.' : 'Loading workspaces…'}</p>}
+      {workspace ? <AccountName.Provider value={user.name}><Projects key={workspace.id} workspace={workspace} /></AccountName.Provider>
+        : !error && <p role="status">{workspaces ? 'Choose or create a workspace.' : 'Loading workspaces…'}</p>}
     </main>
   </div>;
 }
@@ -309,6 +319,7 @@ function useWorkspaceRevision(workspaceId: string) {
 }
 
 function WorkspaceTasks({ workspace, search }: { workspace: Workspace; search: boolean }) {
+  const accountName = useContext(AccountName);
   const [tasks, setTasks] = useState<ProjectTask[]>();
   const [openId, setOpenId] = useState('');
   const [error, setError] = useState('');
@@ -327,7 +338,7 @@ function WorkspaceTasks({ workspace, search }: { workspace: Workspace; search: b
       setError('');
     }).catch((cause: unknown) => { if (!controller.signal.aborted) setError(message(cause)); });
     return () => controller.abort();
-  }, [endpoint, revision]);
+  }, [accountName, endpoint, revision]);
 
   return <section className="workspace-page">
     <div className="workspace-page-heading"><h1>{search ? 'Search' : 'My Tasks'}</h1>{!search && <button className="secondary" onClick={refresh}>Refresh</button>}</div>
@@ -354,6 +365,7 @@ function WorkspaceTasks({ workspace, search }: { workspace: Workspace; search: b
 }
 
 function WorkspaceEvents({ workspace, view }: { workspace: Workspace; view: 'activity' | 'inbox' }) {
+  const accountName = useContext(AccountName);
   type Entry = { id: string; task_id: string; title: string; created_at: string; action?: string; actor?: string; kind?: keyof typeof notificationLabels; read_at?: string | null };
   const [items, setItems] = useState<Entry[]>();
   const [openId, setOpenId] = useState('');
@@ -370,7 +382,7 @@ function WorkspaceEvents({ workspace, view }: { workspace: Workspace; view: 'act
       if (!controller.signal.aborted) { setItems(data); setError(''); }
     }).catch((cause: unknown) => { if (!controller.signal.aborted) setError(message(cause)); });
     return () => controller.abort();
-  }, [endpoint, path, revision]);
+  }, [accountName, endpoint, path, revision]);
 
   useEffect(() => {
     if (!openId) return;
@@ -401,6 +413,7 @@ function WorkspaceEvents({ workspace, view }: { workspace: Workspace; view: 'act
 }
 
 function Board({ project, workspaceId, role }: { project: Project; workspaceId: string; role: Workspace['role'] }) {
+  const accountName = useContext(AccountName);
   const readOnly = role === 'viewer';
   const [tasks, setTasks] = useState<Task[]>();
   const [creating, setCreating] = useState(false);
@@ -442,7 +455,7 @@ function Board({ project, workspaceId, role }: { project: Project; workspaceId: 
     })
       .catch((cause) => { if (!controller.signal.aborted) setLoadError(message(cause)); });
     return () => controller.abort();
-  }, [taskPath, revision]);
+  }, [accountName, taskPath, revision]);
 
   async function move(task: Task, status: Status, placement?: Placement) {
     setMoving(task.id);
@@ -477,9 +490,9 @@ function Board({ project, workspaceId, role }: { project: Project; workspaceId: 
       </select><ChevronDown size={14} aria-hidden /></span></div>}
   </article>;
   return <section aria-label="Project tasks">
-    <div className="project-title"><div><h1>{project.name}</h1>
-      {tasks && <p className="progress"><Check size={15} aria-hidden />{completed} of {tasks.length} complete</p>}
-    </div>{!readOnly && <button className="primary" aria-expanded={creating} disabled={!tasks} onClick={() => setCreating(!creating)}><Plus size={17} aria-hidden />New task</button>}</div>
+    <div className="project-title"><div><h1>{project.name}</h1></div>
+      {tasks && <ProjectProgress completed={completed} total={tasks.length} />}
+      {!readOnly && <button className="primary" aria-expanded={creating} disabled={!tasks} onClick={() => setCreating(!creating)}><Plus size={17} aria-hidden />New task</button>}</div>
     {creating && <div className="inline-panel"><h2>New task</h2><ActionForm label="Create task" onSubmit={async (fields) => {
       await send<Task>(taskPath, Object.fromEntries(fields));
       refresh();

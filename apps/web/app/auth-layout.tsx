@@ -23,8 +23,8 @@ export function AuthLayout({ children }: { children: ReactNode }) {
     <aside className="auth-aside" aria-hidden="true">
       <div className="auth-plates"><span /><span /><span /><span /></div>
       <div className="auth-preview">
-        <h2>A shared project board</h2>
-        <p>Organize tasks, keep track of deadlines, and see what’s moving.</p>
+        <h2>See the work move.</h2>
+        <p>Plan the launch, move work across the board, and keep everyone on the same page.</p>
         <div className="preview-board">
           <div className="preview-heading">
             <div><p className="preview-breadcrumb"><Folder size={14} />Projects</p><h3>Website launch</h3></div>

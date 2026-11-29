@@ -18,6 +18,9 @@ const password = z.string().min(12).max(128);
 const name = z.string().trim().min(1).max(80);
 const credentials = z.object({ email, password: z.string().min(1).max(128) });
 const registration = z.object({ name, email, password });
+const accountUpdate = z.strictObject({ name: name.optional(), inboxEnabled: z.boolean().optional() })
+  .refine(({ name, inboxEnabled }) => name !== undefined || inboxEnabled !== undefined);
+type Account = { id: string; name: string; email: string; inbox_enabled: boolean; email_verified_at: Date | null };
 const projectInput = z.object({ name, key: z.string().trim().regex(/^[a-z][a-z0-9]{1,7}$/i).transform((key) => key.toUpperCase()) });
 const taskInput = z.object({ title: z.string().trim().min(1).max(200), description: z.string().trim().max(5_000).default('') });
 const version = z.number().int().positive().max(2_147_483_646);
@@ -92,8 +95,9 @@ export function createApp(db: Pool, origin: string, trustProxy: string | boolean
   const limitAuth = rateLimit({ windowMs: 15 * 60_000, limit: 15, standardHeaders: 'draft-8', legacyHeaders: false,
     handler: (_req, _res, next) => next(new HttpError(429, 'Too many sign-in attempts. Try again later.')) });
 
-  const publicUser = (user: { id: string; name: string; email: string; email_verified_at?: Date | null }) => ({
-    id: user.id, name: user.name, email: user.email, verificationRequired: !!mail && !user.email_verified_at,
+  const publicUser = (user: Account) => ({
+    id: user.id, name: user.name, email: user.email, inboxEnabled: user.inbox_enabled,
+    verificationRequired: !!mail && !user.email_verified_at,
   });
 
   async function emailLink(user: { id: string; email: string }, purpose: 'verify' | 'reset') {
@@ -122,8 +126,8 @@ export function createApp(db: Pool, origin: string, trustProxy: string | boolean
     let user;
     try {
       user = await transaction(db, async (client) => {
-        const { rows: [created] } = await client.query<{ id: string; name: string; email: string }>(
-          'INSERT INTO users (name, email, password_hash) VALUES ($1, $2, $3) RETURNING id, name, email',
+        const { rows: [created] } = await client.query<Account>(
+          'INSERT INTO users (name, email, password_hash) VALUES ($1, $2, $3) RETURNING id, name, email, inbox_enabled, email_verified_at',
           [input.name, input.email, passwordHash],
         );
         const { rows: [workspace] } = await client.query<{ id: string }>(
@@ -143,8 +147,8 @@ export function createApp(db: Pool, origin: string, trustProxy: string | boolean
 
   api.post('/auth/login', limitAuth, async (req, res) => {
     const input = credentials.parse(req.body);
-    const { rows: [user] } = await db.query<{ id: string; name: string; email: string; password_hash: string; email_verified_at: Date | null }>(
-      'SELECT id, name, email, password_hash, email_verified_at FROM users WHERE email = $1', [input.email],
+    const { rows: [user] } = await db.query<Account & { password_hash: string }>(
+      'SELECT id, name, email, password_hash, email_verified_at, inbox_enabled FROM users WHERE email = $1', [input.email],
     );
     const valid = await verify(user?.password_hash ?? await dummyHash, input.password);
     if (!user || !valid) throw new HttpError(401, 'Email or password is incorrect.');
@@ -204,10 +208,10 @@ export function createApp(db: Pool, origin: string, trustProxy: string | boolean
   api.use(async (req, res, next) => {
     const value = sessionHash(req.headers.cookie);
     if (!value) throw new HttpError(401, 'Sign in to continue.');
-    const { rows: [user] } = await db.query<{ id: string; name: string; email: string; email_verified_at: Date | null }>(
+    const { rows: [user] } = await db.query<Account>(
       `UPDATE sessions s SET idle_until = LEAST(s.expires_at, now() + interval '24 hours')
        FROM users u WHERE s.token_hash = $1 AND s.user_id = u.id AND s.expires_at > now() AND s.idle_until > now()
-       RETURNING u.id, u.name, u.email, u.email_verified_at`, [value],
+       RETURNING u.id, u.name, u.email, u.email_verified_at, u.inbox_enabled`, [value],
     );
     if (!user) throw new HttpError(401, 'Your session expired. Sign in to continue.');
     res.locals.user = publicUser(user);
@@ -222,6 +226,16 @@ export function createApp(db: Pool, origin: string, trustProxy: string | boolean
   api.use((_req, res, next) => {
     if (res.locals.user.verificationRequired) throw new HttpError(403, 'Verify your email to open a workspace.');
     next();
+  });
+  api.patch('/auth/me', async (req, res) => {
+    const input = accountUpdate.parse(req.body);
+    const { rows: [user] } = await db.query<Account>(
+      `UPDATE users SET name = COALESCE($2, name), inbox_enabled = COALESCE($3, inbox_enabled)
+       WHERE id = $1 RETURNING id, name, email, inbox_enabled, email_verified_at`,
+      [res.locals.user.id, input.name ?? null, input.inboxEnabled ?? null],
+    );
+    if (!user) throw new HttpError(401, 'Your session expired. Sign in to continue.');
+    res.json({ data: publicUser(user) });
   });
   api.get('/workspaces', async (_req, res) => {
     const { rows } = await db.query(
@@ -515,7 +529,8 @@ export function createApp(db: Pool, origin: string, trustProxy: string | boolean
            INSERT INTO task_assignees (workspace_id, task_id, user_id)
            SELECT $1, $2, assignee FROM unnest($3::uuid[]) AS assignee ON CONFLICT DO NOTHING RETURNING user_id
          ) INSERT INTO notifications (workspace_id, task_id, user_id, kind)
-         SELECT $1, $2, user_id, 'assigned' FROM added WHERE user_id <> $4`, [workspaceId, taskId, assignees, res.locals.user.id],
+         SELECT $1, $2, added.user_id, 'assigned' FROM added JOIN users u ON u.id = added.user_id
+         WHERE added.user_id <> $4 AND u.inbox_enabled`, [workspaceId, taskId, assignees, res.locals.user.id],
       );
       await recordActivity(client, workspaceId, taskId, res.locals.user.id, 'planned');
       return current.project_id;
@@ -605,7 +620,8 @@ export function createApp(db: Pool, origin: string, trustProxy: string | boolean
            SELECT m.user_id FROM workspace_members m
            JOIN automation_rules r ON r.workspace_id = m.workspace_id AND r.recipient = 'owners'
            WHERE m.workspace_id = $1 AND m.role = 'owner' AND r.project_id = $3 AND r.status = $4
-         ) recipients`, [workspaceId, taskId, project.id, input.status, statusNotification[input.status]],
+         ) recipients JOIN users u ON u.id = recipients.user_id WHERE u.inbox_enabled`,
+        [workspaceId, taskId, project.id, input.status, statusNotification[input.status]],
       );
       return moved;
     });
